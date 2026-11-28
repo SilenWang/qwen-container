@@ -34,8 +34,7 @@ pixi run key           # 打印 API key（要等容器 healthy 之后才有）
 pixi run smoke         # 冒烟：健康检查 + 模型列表 + 一次补全 + 吞吐
 pixi run longctx       # 长上下文召回实测（needle）
 pixi run idle-logs     # 空闲释放看门狗日志
-pixi run test          # 单元测试（空闲释放看门狗 + 上下文预算）
-pixi run diagnose      # 现场诊断：容器内存限制 / 服务与引擎日志 / dmesg / shm / 磁盘
+pixi run test          # 空闲释放看门狗单元测试
 pixi run recreate      # 改了 .env 后按新配置重建容器
 pixi run restart       # 重启（不重读 .env）
 pixi run stop          # 停止（卸载模型，释放显存与内存）
@@ -66,11 +65,6 @@ Inkling 2 Mini 走魔搭（`resolve/master`）或 HuggingFace，下载源配置�
 [strata.md](strata.md#国内网络modelscope-或-hf-镜像)。
 12G 卡一次只加载一个模型，重建容器会先卸载旧模型、释放显存。
 
-上下文不会被无条件改写：`pixi run model-inkling` 只在内存核算判 `warn`/`bad` 时降档；
-判 `ok` 时保留 `.env` 里已有的值（`128k` 与 `131072` 两种写法都保留）。核算按实际 `MemTotal`，
-官方最低门槛 16 GiB 不是机器容量。只想改 `.env`、暂不重建容器时：
-`STRATA_SELECT_NO_UP=1 pixi run model-inkling`。
-
 只想换档位（例如 Flash-Next 的 `IQ2_XS` → `IQ3_S`）：改 `.env` 的 `STRATA_MODEL`，`pixi run recreate`。
 
 ## 空闲释放
@@ -85,14 +79,7 @@ Inkling 2 Mini 走魔搭（`resolve/master`）或 HuggingFace，下载源配置�
 # .env
 STRATA_IDLE_UNLOAD_S=1800   # 秒；0 = 关闭
 STRATA_IDLE_POLL_S=60       # 检查间隔；阈值误差不超过这个值
-STRATA_IDLE_UNLOAD_COOLDOWN_S=600   # 两次卸载的最小间隔（秒）；0 = 不限制
 ```
-
-一次空闲只卸载一次：卸载成功后记下当时的 `last_request_at`，在它前进（真的有新请求）之前不会再发
-`/unload`，两次卸载之间还有 `STRATA_IDLE_UNLOAD_COOLDOWN_S`（默认 600 秒）的冷却。这是为了避开
-Strata 0.2.21 起的熔断——同一个引擎 10 分钟内死 3 次就停止启动并返回 503
-（`The engine stopped 3 times in 10 minutes`）；重复卸载、或者刚重载就再卸，会把一次重载失败叠成熔断。
-「这段空闲已经卸过」记在容器的 `/tmp/idle-unload-state.json`，看门狗自己被重启也不会立刻再卸一次。
 
 改完 `pixi run recreate`。看它做了什么：`pixi run idle-logs`；`pixi run ps` 里会多一个
 `qwen-idle-unload`。卸载后 `/v1/models` 仍会列出模型（状态 `unloaded`），第一次请求会等模型重新加载。
@@ -149,33 +136,6 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 **整机卡住 / 内存被吃满**：Strata 要往内存里装几十 GB，首次加载 1–3 分钟机器很卡属正常；
 长期不够就换小档（Flash-Next 用 `Q2_0` / `coder`，35B-A3B 用 `UD-Q4_K_XL`）或在 `.env` 设
 `STRATA_RAM_KEEP_GIB=8` 给系统留内存。
-
-**闲置卸载后第一次请求 503 `The engine stopped 3 times in 10 minutes`**：这是 Strata 0.2.21 起的熔断
-保护——同一个引擎 10 分钟内停了 3 次就不再拉起，等 10 分钟会自动重试，`pixi run recreate` 立刻清空计数。
-它只是「引擎连续退出」的表象，**不是原因本身**。**复现后先别重启 / 重建容器**：下一次 launch
-（`pixi run recreate` / `up` / `restart`）会用新日志截断覆盖 `/data/state/strata/launch/*.engine.log`，
-崩溃现场随之丢失；先跑 `pixi run diagnose` 并保存输出（它只读，不改配置、不重启）：
-
-- 服务日志里的 `the engine stopped ... (exit code N)`：N 是退出码 / 信号（-9 = SIGKILL、-4 = SIGILL、-7 = SIGBUS）；
-- `Its log: <path>` 指向的引擎日志末尾（diagnose 按精确路径收 `/data/state/strata/launch/*.log`，容器内与宿主各一份）；
-- 宿主 `dmesg` 的 OOM 记录、容器实际内存限制（应为 0 = 不限制，仓库没有设 `mem_limit`）、`/dev/shm` 与数据目录余量。
-
-`engine started` 之后没有任何输出就退出，说明引擎在写日志前就被结束了；按退出码判断，不要只看 503 文案。
-有一条已知的低配边界：Inkling 从 32K 起把 KV 放 host（32K 约 1.1 GiB、128K 约 4.3 GiB），
-内存低于 SQ-10 官方最低门槛 16 GiB 的机器用 128K 会顶到上限（`pixi run preflight` 会拦）；
-内存更大的机器不会被这条命中，要按 diagnose 的证据查其它退出原因。
-
-`pixi run diagnose` 会把这些一次收齐（只读，不重启）：
-
-- 启动横幅里写的**精确引擎日志** `/data/state/strata/launch/<preset>.engine.log`（容器内与宿主数据目录各一份）；
-- **全量**服务日志里 grep `engine stopped` / `exit code`，不再只看末尾 500 行；
-- healthcheck 的 Status / FailingStreak 与最近几次 `ExitCode` + 输出——能解释
-  `docker ps` 显示 `unhealthy` 而 `strata launch --status` 说 `ready` 的矛盾；
-- 最近 24 小时的容器事件（die / oom / kill / restart）、宿主 `nvidia-smi` 与 dmesg 的 NVRM / Xid。
-
-容器内 `nvidia-smi` 报 `Failed to initialize NVML` 时，先用宿主的 `nvidia-smi` 和
-`sudo dmesg -T | grep -i -E 'NVRM|Xid|fallen off'` 区分「GPU 还在」和「GPU / 驱动掉了」；
-后者通常重建容器（`pixi run recreate`）或重启驱动后才能恢复，和上下文大小无关。
 
 **很慢、磁盘灯常亮**：内存不足，专家在从 SSD 读。换小档，或确认数据目录（`STRATA_DATA_DIR`）在 NVMe 上。
 

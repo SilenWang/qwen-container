@@ -23,15 +23,12 @@ pixi run up               # 启动（首次下载模型，进度看 pixi run log
 pixi run ps               # 等到 STATUS 显示 healthy（首次下载 68 GB，可能要几小时）
 pixi run key              # 没在 .env 里设 key 时，打印自动生成的 key（下载期间还没有 key）
 pixi run smoke            # 健康检查 + 模型列表 + 一次补全
-pixi run diagnose         # 引擎反复退出 / 503 时收现场证据（容器限制、服务与引擎日志、dmesg）
 ```
 
 首次下载超过 1 小时的话，给需要等服务的命令放大超时：`STRATA_READY_TIMEOUT=21600 pixi run smoke`。
 
 默认 30 分钟没有新请求，`idle-unload` 辅助容器会把模型卸载，释放显存和内存；下一次请求自动加载。
 阈值在 `.env` 的 `STRATA_IDLE_UNLOAD_S`（秒，0 = 关闭），日志用 `pixi run idle-logs` 查看。
-同一段空闲只会卸载一次，两次卸载至少隔 `STRATA_IDLE_UNLOAD_COOLDOWN_S`（默认 600 秒），避免把重载失败叠成
-Strata 的熔断（3 次后 503）；Inkling 的上下文还会按机器内存核算，见 [docs/models.md](docs/models.md)。
 
 ## 切换模型
 
