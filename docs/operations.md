@@ -158,10 +158,34 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 
 **仓库内 workaround**：`strata` 与 `gpu-watch` 都保留 `gpus: all`（负责注入驱动库），并显式
 声明 `/dev/nvidiactl`、`/dev/nvidia0`、`/dev/nvidia-uvm`，让它们进入 `DeviceAllow`；
-不使用未验证的 `/dev/nvidia-uvm-tools`。残余风险：设备号是固定的（nvidiactl 195:255、
-nvidia0 195:0、nvidia-uvm 507:0），驱动或设备号变化时需要同步更新；彻底方案（切 CDI 或
-升级 Toolkit）另行评估。**应用本改动会重建 `strata` 并截断
+不使用未验证的 `/dev/nvidia-uvm-tools`。
+
+边界：固定的是**设备节点路径**；major/minor 在创建容器、生成 OCI/spec 时按节点当时的
+值 `stat` 得出，驱动换号会在**下次创建/重建容器**时自动跟随（已在运行的容器仍记着旧号）。
+当前只覆盖 `nvidia0`（**单卡**）；上多卡或 MIG 时要同步增加 `/dev/nvidia1…` 或 MIG 节点
+——漏列会让容器起不来（fail fast），或 reload 后其余卡掉。
+彻底方案（切 CDI 或升级 Toolkit）另行评估。**应用本改动会重建 `strata` 并截断
 `/data/state/strata/launch/*.engine.log`，先按上面步骤留档。**
+
+**部署后验收**（`docker compose up -d` 之后）：
+
+```bash
+CID=$(docker inspect -f '{{.Id}}' qwen-strata)
+sudo grep -E '195|507' "/run/systemd/transient/docker-$CID.scope.d/50-DeviceAllow.conf"
+systemctl show "docker-$CID.scope" -p DevicePolicy -p DeviceAllow
+docker ps --filter name=qwen-          # qwen-strata / qwen-gpu-watch 都 healthy
+pixi run smoke                         # 模型能加载并回答
+```
+
+`50-DeviceAllow.conf` 里出现 `/dev/char/195:255`、`195:0`、`507:0` 三项 = 修复生效。
+真正的验收是**下一次真实 `systemctl daemon-reload` 之后 `gpu=ok` 仍为 ok**；不要在忙碌的
+生产机上主动 reload 去验证。
+
+**告警可达性（尚未实现）**：`gpu-watch` 的 `ALERT` 只写
+`${STRATA_DATA_DIR}/state/gpu-watch.log` 和容器 stdout（`pixi run gpu-logs`），Docker 不会
+通知任何人；healthcheck 的 `unhealthy` 也只是状态信号（`restart: unless-stopped` 不会因此
+重启）。要做到「一分钟内有人知道」，还需要宿主侧一个薄的出口（cron / systemd timer 读日志
+发到现有通知渠道），列为后续增强。
 
 先取证（只读），再重启 —— 下一次 launch 会覆盖 `/data/state/strata/launch/*.engine.log`：
 
@@ -199,7 +223,10 @@ pixi run gpu-snapshot        # 写到 output/gpu-snapshot-<时间>.txt
 ```
 
 它只读（不 restart / recreate / rm），收集 `DeviceRequests`、`/proc/<pid>/cgroup`、
-`bpftool cgroup show` / `prog show`、宿主与容器内 `/dev/nvidia*` inode、容器内 `open` errno、
+`systemctl show <scope> -p DevicePolicy -p DeviceAllow` 与
+`/run/systemd/transient/<scope>.d/50-DevicePolicy.conf`、`50-DeviceAllow.conf`
+（这次故障最关键的一环：NVIDIA 是否在 systemd 的设备清单里）、`bpftool cgroup show` /
+`prog show`、宿主与容器内 `/dev/nvidia*` inode、容器内 `open` errno、
 近 24h die/oom/kill/destroy/restart、宿主 `nvidia-smi` 与 dmesg；工具缺失或无权限时写
 `SKIP` / `NO-PERM`。不需要 privileged，也不需要把 docker socket 挂进容器。
 
