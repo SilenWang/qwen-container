@@ -52,6 +52,15 @@ FAKE_DMESG = r'''#!/usr/bin/env bash
 exit 1
 '''
 
+FAKE_SYSTEMCTL = r'''#!/usr/bin/env bash
+case "$*" in
+  "show docker-abc.scope -p DevicePolicy -p DeviceAllow")
+    echo "DevicePolicy=closed"
+    echo "DeviceAllow=/dev/char/195:255 rwm /dev/char/195:0 rwm /dev/char/507:0 rwm" ;;
+  *) exit 1 ;;
+esac
+'''
+
 
 class GpuSnapshotTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -64,12 +73,22 @@ class GpuSnapshotTest(unittest.TestCase):
             ("bpftool", FAKE_BPFTOOL),
             ("nvidia-smi", FAKE_NVIDIA_SMI),
             ("dmesg", FAKE_DMESG),
+            ("systemctl", FAKE_SYSTEMCTL),
         ):
             path = fake_bin / name
             path.write_text(content, encoding="utf-8")
             path.chmod(0o755)
+        transient = pathlib.Path(self.tmp, "transient", "docker-abc.scope.d")
+        transient.mkdir(parents=True)
+        (transient / "50-DevicePolicy.conf").write_text("DevicePolicy=closed\n", encoding="utf-8")
+        (transient / "50-DeviceAllow.conf").write_text(
+            "DeviceAllow=/dev/char/195:255 rwm\n"
+            "DeviceAllow=/dev/char/195:0 rwm\n"
+            "DeviceAllow=/dev/char/507:0 rwm\n", encoding="utf-8")
+        self.transient = pathlib.Path(self.tmp, "transient")
         self.env = os.environ.copy()
         self.env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+        self.env["STRATA_SYSTEMD_TRANSIENT_DIR"] = str(self.transient)
         self.script = os.path.join(self.tmp, "scripts", "gpu-snapshot.sh")
 
     def tearDown(self) -> None:
@@ -80,7 +99,7 @@ class GpuSnapshotTest(unittest.TestCase):
         if extra_env:
             env.update(extra_env)
         result = subprocess.run(
-            ["bash", self.script, "--pid", "1"],        # /proc/1/cgroup 在测试环境里可读
+            ["bash", self.script, "--pid", "1", "--scope", "docker-abc.scope"],
             cwd=self.tmp, env=env, capture_output=True, text=True, timeout=60,
         )
         files = sorted(glob.glob(os.path.join(self.tmp, "output", "gpu-snapshot-*.txt")))
@@ -99,11 +118,27 @@ class GpuSnapshotTest(unittest.TestCase):
         self.assertIn("/dev/null open=ok", text)
         self.assertIn("/dev/nvidia*", text)
 
+    def test_collects_the_systemd_scope_device_policy(self) -> None:
+        _, text = self.run_snapshot()
+        self.assertIn("systemd scope 的设备策略", text)
+        self.assertIn("DevicePolicy=closed", text)
+        self.assertIn("195:255", text)
+        self.assertIn("50-DevicePolicy.conf", text)
+        self.assertIn("50-DeviceAllow.conf", text)
+
     def test_degrades_explicitly_when_permissions_are_missing(self) -> None:
         _, text = self.run_snapshot()
         # 假 dmesg 返回 1 → 必须写 NO-PERM 并给出最小 root 命令
         self.assertIn("NO-PERM", text)
         self.assertIn("sudo dmesg -T", text)
+
+    def test_degrades_when_systemd_scope_is_unreadable(self) -> None:
+        systemctl = os.path.join(self.tmp, "fakebin", "systemctl")
+        pathlib.Path(systemctl).write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+        shutil.rmtree(self.transient, ignore_errors=True)
+        _, text = self.run_snapshot()
+        self.assertIn("systemctl show docker-abc.scope 被拒", text)
+        self.assertIn("读不了", text)
 
     def test_degrades_explicitly_when_bpftool_is_missing(self) -> None:
         os.unlink(os.path.join(self.tmp, "fakebin", "bpftool"))

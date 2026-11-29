@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """compose 回归：`strata` 与 `gpu-watch` 必须同时保留 `gpus: all` 与三个显式 NVIDIA 设备。
 
-背景（SIL-1041）：NVIDIA legacy hook（本机 Toolkit 1.20.1、`config.toml` 的 `mode=auto`）
-只把设备写进容器创建时的过滤规则，不写进 systemd 的 `50-DeviceAllow.conf`；宿主
-`systemctl daemon-reload` 后 systemd 按自己的清单重建设备过滤规则，NVIDIA 的 `195/507`
-不在清单里，长跑容器就此失去 GPU。显式 `devices` 能让它们进入 `DeviceAllow`。
+背景（SIL-1041）：NVIDIA legacy hook 只把设备写进容器创建时的过滤规则，不写进 systemd
+的 `50-DeviceAllow.conf`；宿主 `daemon-reload` 会按自己的清单重建过滤规则，NVIDIA 的
+`195/507` 不在清单里，长跑容器就此失去 GPU。显式 `devices` 能让它们进入 `DeviceAllow`。
 
-这个测试确保以后改 compose 时不会把这条修复删掉，也不会误加未验证的
-`/dev/nvidia-uvm-tools`。只需要 docker CLI（`compose config` 不需要 daemon）。
+两层校验：
+
+- 文本解析 `docker-compose.yml`（**不需要 docker CLI / daemon**）——这是主断言；
+- 有 docker CLI 时再渲染一次 `docker compose config`，核对渲染结果。缺 CLI 时直接
+  fail（不再静默 skip），因为这台机器的 compose 就是交付物，不能没有校验。
 
     pixi run test
 """
@@ -16,6 +18,8 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -26,13 +30,58 @@ ROOT = os.path.dirname(HERE)
 COMPOSE = os.path.join(ROOT, "docker-compose.yml")
 SERVICES = ("strata", "gpu-watch")
 EXPECTED_DEVICES = ("/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia-uvm")
+SERVICE_RE = re.compile(r"^  ([A-Za-z0-9_.-]+):\s*$")
 
 
-class ComposeGpuTest(unittest.TestCase):
+def service_blocks(text: str) -> dict[str, str]:
+    """按 `^  <name>:` 切出每个服务块（缩进 2 空格的顶层服务）。"""
+    blocks: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        match = SERVICE_RE.match(line)
+        if match:
+            current = match.group(1)
+            blocks[current] = []
+            continue
+        if current is not None:
+            blocks[current].append(line)
+    return {name: "\n".join(lines) for name, lines in blocks.items()}
+
+
+class ComposeTextTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        cls.blocks = service_blocks(pathlib.Path(COMPOSE).read_text(encoding="utf-8"))
+
+    def test_gpu_services_declare_gpus_all_and_the_three_devices(self) -> None:
+        for name in SERVICES:
+            self.assertIn(name, self.blocks, f"compose 里找不到服务 {name}")
+            block = self.blocks[name]
+            self.assertIn("gpus: all", block, f"{name} 缺 gpus: all")
+            for dev in EXPECTED_DEVICES:
+                self.assertIn(f"- {dev}:{dev}", block, f"{name} 缺显式设备 {dev}")
+
+    def test_no_unverified_uvm_tools(self) -> None:
+        # 只检查配置行；注释里说明「不要加 uvm-tools」是允许的
+        for name, block in self.blocks.items():
+            for line in block.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("#"):
+                    continue
+                self.assertNotIn("/dev/nvidia-uvm-tools", stripped, name)
+
+    def test_idle_unload_does_not_take_the_gpu(self) -> None:
+        block = self.blocks["idle-unload"]
+        self.assertNotIn("gpus:", block)
+        self.assertNotIn("devices:", block)
+
+
+class ComposeRenderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.data: dict | None = None
         if not shutil.which("docker"):
-            raise unittest.SkipTest("docker CLI 不可用（compose 渲染需要它）")
+            return
         env_file = tempfile.NamedTemporaryFile("w", delete=False, suffix=".env")
         env_file.close()
         try:
@@ -44,27 +93,26 @@ class ComposeGpuTest(unittest.TestCase):
         finally:
             os.unlink(env_file.name)
         if result.returncode != 0:
-            raise unittest.SkipTest(f"docker compose config 渲染失败：{result.stderr.strip()[:200]}")
+            raise AssertionError(f"docker compose config 渲染失败：{result.stderr.strip()[:400]}")
         cls.data = json.loads(result.stdout)
 
-    def test_both_gpu_services_keep_gpus_all(self) -> None:
-        for name in SERVICES:
-            self.assertTrue(self.data["services"][name].get("gpus"), f"{name} 缺 gpus: all")
+    def test_render_is_checked(self) -> None:
+        if self.data is None:
+            self.fail("缺少 docker CLI：无法校验 compose 渲染（文本断言已跑，但渲染校验不能静默跳过）")
 
-    def test_both_gpu_services_declare_the_three_devices(self) -> None:
+    def test_rendered_gpu_services_keep_gpus_and_devices(self) -> None:
+        if self.data is None:
+            self.fail("缺少 docker CLI：无法校验 compose 渲染")
         for name in SERVICES:
-            devices = self.data["services"][name].get("devices") or []
-            targets = {d.get("target") for d in devices}
-            for dev in EXPECTED_DEVICES:
-                self.assertIn(dev, targets, f"{name} 缺显式设备 {dev}")
-
-    def test_no_unverified_uvm_tools(self) -> None:
-        for name, service in self.data["services"].items():
+            service = self.data["services"][name]
+            self.assertTrue(service.get("gpus"), f"{name} 渲染后缺 gpus")
             targets = {d.get("target") for d in (service.get("devices") or [])}
-            self.assertNotIn("/dev/nvidia-uvm-tools", targets, name)
+            for dev in EXPECTED_DEVICES:
+                self.assertIn(dev, targets, f"{name} 渲染后缺 {dev}")
 
-    def test_other_services_do_not_grab_the_gpu(self) -> None:
-        # idle-unload 不挂 GPU；它不该因为这些改动获得设备
+    def test_rendered_idle_unload_stays_without_gpu(self) -> None:
+        if self.data is None:
+            self.fail("缺少 docker CLI：无法校验 compose 渲染")
         service = self.data["services"]["idle-unload"]
         self.assertFalse(service.get("gpus"))
         self.assertFalse(service.get("devices"))

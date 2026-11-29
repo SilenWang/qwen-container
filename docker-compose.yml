@@ -46,8 +46,10 @@ services:
     # 会按自己那份清单重建设备过滤规则，NVIDIA 的 195/507 不在清单里 → 长跑容器突然失去
     # GPU（官方 troubleshooting 记录在案，SIL-1041 本机已实测确认）。
     # 保留 gpus: all 负责注入驱动库，再显式声明三个设备，让它们进入 DeviceAllow。
-    # 残余风险：设备号是固定的（nvidiactl 195:255、nvidia0 195:0、nvidia-uvm 507:0），
-    # 驱动或设备号变化时需要同步更新；不要加未验证的 /dev/nvidia-uvm-tools。
+    # 注意：这里固定的是**设备节点路径**；major/minor 由 runc 创建容器时按节点当时的
+    # 值 stat 得出，驱动换号会自动跟随。当前只覆盖 nvidia0（单卡）；上多卡或 MIG 时要
+    # 同步增加 /dev/nvidia1… 或 MIG 节点，漏列会让容器起不来或 reload 后掉卡。
+    # 不要加未验证的 /dev/nvidia-uvm-tools。
     gpus: all
     devices:
       - /dev/nvidiactl:/dev/nvidiactl

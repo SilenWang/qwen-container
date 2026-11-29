@@ -6,6 +6,7 @@
 #   pixi run gpu-snapshot
 #   bash scripts/gpu-snapshot.sh --print
 #   bash scripts/gpu-snapshot.sh --pid <host-pid>     # 手动指定主进程 PID
+#   bash scripts/gpu-snapshot.sh --scope docker-<cid>.scope
 #
 # 必须在宿主机上跑（需要 docker CLI 读容器；不需要 docker socket 挂进容器，也不需要 privileged）。
 # 在容器里跑时会打印 WARNING：结果不是宿主视角。STRATA_DOCKERENV 可覆盖 /.dockerenv 的检测路径。
@@ -19,11 +20,14 @@ load_env "$HERE"
 
 CID="${STRATA_CONTAINER:-qwen-strata}"
 DOCKERENV="${STRATA_DOCKERENV:-/.dockerenv}"
+TRANSIENT_DIR="${STRATA_SYSTEMD_TRANSIENT_DIR:-/run/systemd/transient}"
 PID_OVERRIDE=""
+SCOPE_OVERRIDE=""
 PRINT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --pid) PID_OVERRIDE="${2:-}"; shift 2 ;;
+    --scope) SCOPE_OVERRIDE="${2:-}"; shift 2 ;;
     --print) PRINT=1; shift ;;
     -h | --help) sed -n '2,10p' "$0"; exit 0 ;;
     *) shift ;;
@@ -78,6 +82,33 @@ have() { command -v "$1" >/dev/null 2>&1; }
     [ -r "/sys/fs/cgroup$CGROUP_PATH/cgroup.controllers" ] && run cat "/sys/fs/cgroup$CGROUP_PATH/cgroup.controllers"
   else
     skip "cgroup 路径不可读：${CGROUP_PATH:-unknown}"
+  fi
+
+  sec "systemd scope 的设备策略（DevicePolicy / DeviceAllow；决定 daemon-reload 后是否丢设备）"
+  SCOPE="${SCOPE_OVERRIDE:-}"
+  if [ -z "$SCOPE" ] && [ -n "${CGROUP_PATH:-}" ]; then
+    SCOPE="$(basename "$CGROUP_PATH")"
+  fi
+  if [ -n "$SCOPE" ] && [ "$SCOPE" != "/" ]; then
+    if have systemctl; then
+      if systemctl show "$SCOPE" -p DevicePolicy -p DeviceAllow >/dev/null 2>&1; then
+        run systemctl show "$SCOPE" -p DevicePolicy -p DeviceAllow
+      else
+        noperm "systemctl show $SCOPE 被拒（需要 root 或 systemd 会话）"
+      fi
+    else
+      skip "没有 systemctl"
+    fi
+    for f in "$TRANSIENT_DIR/$SCOPE.d/50-DevicePolicy.conf" "$TRANSIENT_DIR/$SCOPE.d/50-DeviceAllow.conf"; do
+      if [ -r "$f" ]; then
+        echo "  --- $f"
+        run cat "$f"
+      else
+        noperm "读不了 $f（systemd transient drop-in，需要 root）"
+      fi
+    done
+  else
+    skip "拿不到 scope 名（可用 --scope docker-<cid>.scope 指定）"
   fi
 
   sec "eBPF 设备白名单（bpftool；缺失或无权限会明确记录）"
