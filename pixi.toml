@@ -23,6 +23,7 @@ logs       = { cmd = "docker compose logs -f --tail=200", description = "跟随�
 idle-logs  = { cmd = "docker compose logs -f --tail=100 idle-unload", description = "查看空闲释放看门狗日志" }
 gpu-logs   = { cmd = "docker compose logs -f --tail=100 gpu-watch", description = "GPU 可访问性探针日志（首次失权 / 恢复时间）" }
 gpu-recover = { cmd = "docker compose restart strata", description = "GPU 设备失权后的人工恢复：先保存现场，再 restart（会覆盖 engine log）" }
+gpu-snapshot = { cmd = "bash scripts/gpu-snapshot.sh", description = "宿主机侧一键只读取证：主容器 cgroup / eBPF 白名单 / 设备 inode / DeviceRequests" }
 ps         = { cmd = "docker compose ps", description = "查看容器状态与健康检查" }
 shell      = { cmd = "docker compose exec strata sh", description = "进入容器" }
 pull       = { cmd = "docker compose pull", description = "拉取 / 更新 Strata 镜像" }

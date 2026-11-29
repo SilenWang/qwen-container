@@ -166,6 +166,7 @@ services:
       STRATA_KEY_FILE: /data/state/api-key
       STRATA_GPU_WATCH_INTERVAL_S: ${STRATA_GPU_WATCH_INTERVAL_S:-60}
       STRATA_GPU_WATCH_LOG: /data/state/gpu-watch.log
+      STRATA_GPU_SNAPSHOT_DIR: /data/state
     volumes:
       # rw：把带时间戳的探测追加到数据目录，容器重建后仍能回看首次失权 / 恢复时间
       - ${STRATA_DATA_DIR:-./strata-data}:/data
