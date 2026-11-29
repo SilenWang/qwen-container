@@ -12,6 +12,9 @@
 - API 可达但 GPU 打不开（`EPERM` / 设备缺失）→ **unhealthy**，输出里写清 `gpu=eperm(...)`；
 - API 不可达 → **unhealthy**（服务本身）。
 
+`/health` 返回 200 但 body 里没有 `loaded`（或旧镜像根本没有 `/health`）时，用 `/v1/status`
+（带 `/data/state/api-key`）兜底取 `loaded`；两者都不通才算 `api=down`。
+
 输出一行 `api=... gpu=... loaded=...`，Docker 会记进 `docker inspect .State.Health.Log`。
 
 只用标准库；容器里由 compose 的健康检查调用。
@@ -63,30 +66,36 @@ def gpu_state(device: str = DEFAULT_GPU_DEVICE) -> str:
 
 
 def api_state(base_url: str, key_file: str = DEFAULT_KEY_FILE, timeout: float = 2.0) -> tuple[str, bool | None]:
-    """返回 (`ok`/`down`, loaded)。`/health` 不需要 key；失败时用 `/v1/status` 兜底。"""
+    """返回 (`ok`/`down`, loaded)。
+
+    `/health` 免鉴权且带 `loaded` 时直接用；否则（body 没有 `loaded`、旧镜像 404、或不可达）
+    用 `/v1/status`（带 key）兜底。只有两者都不通才是 `down`。
+    """
     base = base_url.rstrip("/")
+    health_ok = False
+    loaded: bool | None = None
     try:
         status, body = _get(base + "/health", timeout=timeout)
-        if status != 200:
-            return "down", None
+        if status == 200:
+            health_ok = True
+            try:
+                payload = json.loads(body or b"{}")
+                if "loaded" in payload:
+                    loaded = bool(payload["loaded"])
+            except ValueError:
+                pass
     except (OSError, urllib.error.URLError):
-        return "down", None
-    loaded = None
-    try:
-        payload = json.loads(body or b"{}")
-        if "loaded" in payload:
-            loaded = bool(payload["loaded"])
-    except ValueError:
         pass
     if loaded is not None:
         return "ok", loaded
+
     key = _api_key(key_file)
     try:
         _, raw = _get(base + "/v1/status", key=key, timeout=timeout)
-        loaded = bool(json.loads(raw or b"{}").get("loaded"))
-    except (OSError, ValueError, urllib.error.URLError):
-        pass
-    return "ok", loaded
+        payload = json.loads(raw or b"{}")
+        return "ok", (bool(payload["loaded"]) if "loaded" in payload else None)
+    except (OSError, ValueError, urllib.error.URLError, KeyError):
+        return ("ok" if health_ok else "down"), None
 
 
 def evaluate(api: str, gpu: str, loaded: bool | None) -> tuple[int, str]:

@@ -15,7 +15,7 @@ socket，而且会覆盖 `/data/state/strata/launch/*.engine.log`（下一次 la
   STRATA_URL                   服务地址，默认 http://strata:8080
   STRATA_KEY_FILE              API key，默认 /data/state/api-key
   STRATA_GPU_WATCH_INTERVAL_S  探测间隔，默认 60
-  STRATA_GPU_WATCH_LOG         追加日志，默认 /data/state/gpu-watch.log（不可写退回 /tmp）
+  STRATA_GPU_WATCH_LOG         追加日志，默认 /data/state/gpu-watch.log（不可写退回 /tmp/gpu-watch.log）
   STRATA_GPU_DEVICES           逗号分隔的设备，默认 /dev/nvidiactl,/dev/nvidia0,/dev/nvidia-uvm
 """
 
@@ -64,6 +64,7 @@ except ImportError:                             # 单独拷走 gpu_watch.py 时�
 DEFAULT_URL = "http://strata:8080"
 DEFAULT_KEY_FILE = "/data/state/api-key"
 DEFAULT_LOG = "/data/state/gpu-watch.log"
+FALLBACK_LOG = "/tmp/gpu-watch.log"
 DEFAULT_DEVICES = "/dev/nvidiactl,/dev/nvidia0,/dev/nvidia-uvm"
 DEFAULT_INTERVAL_S = 60.0
 ALERT_AFTER = 3                 # 连续失败几次才告警
@@ -127,15 +128,20 @@ def tick(state: WatchState, gpu_ok: bool, gpu_detail: str, api: str, loaded: boo
     return lines
 
 
-def append_log(path: str | None, lines: list[str]) -> None:
-    if not path:
-        return
-    try:
-        with open(path, "a", encoding="utf-8") as fh:
-            for line in lines:
-                fh.write(line + "\n")
-    except OSError:
-        pass  # stdout（docker logs）仍然保留
+def append_log(path: str | None, lines: list[str], fallback: str = FALLBACK_LOG) -> None:
+    """追加到 path；写不进去（数据目录只读等）就退回 fallback；都失败时只剩 stdout。"""
+    tried: set[str] = set()
+    for target in (path, fallback):
+        if not target or target in tried:
+            continue
+        tried.add(target)
+        try:
+            with open(target, "a", encoding="utf-8") as fh:
+                for line in lines:
+                    fh.write(line + "\n")
+            return
+        except OSError:
+            continue
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -137,8 +137,17 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 
 **空闲卸载后第一次请求 503，容器内 `nvidia-smi` 报 `Failed to initialize NVML: Unknown Error`**（SIL-1041）：
 长跑的 `qwen-strata` 容器会失去 NVIDIA 设备 cgroup 访问 —— `open('/dev/nvidiactl')` 返回 `EPERM`，
-而 `/dev/null` 等标准设备正常；此时 API 还活着、模型 `loaded=false`，但引擎重新加载时 `exit code 1`，
-Strata 三次后熔断返回 503。`docker restart`（不是 `recreate`）可恢复；设备失权不会自愈。
+而 `/dev/null` 等标准设备正常；此时 API 还活着、模型 `loaded=false`，重新加载时引擎以
+`exit code 1` 退出。
+
+**这次没有服务端重试，单个请求直接 503**：`exit code 1` 明确不属于 Strata 的
+`transient_start_failure()`（该函数排除 `rc == 1`，因为 rc=1 表示引擎在 stdout 说过原因），
+所以响应体就是 `the engine process ended: exit code 1`，不会出现 `try N of 4` 这类行。
+只有命中 transient 分支（引擎 stdout 无输出、`rc != 1`、非崩溃）才按 2 / 4 / 8 秒重试，
+最多 `STRATA_START_RETRIES`（默认 3）次。07:46–07:47 每隔约 15 秒出现的 `engine started`
+是**重复的客户端请求**各自触发的一次启动，不是服务端重试。
+
+`docker restart`（不是 `recreate`）可恢复；设备失权不会自愈。
 
 先取证（只读），再重启 —— 下一次 launch 会覆盖 `/data/state/strata/launch/*.engine.log`：
 
@@ -151,6 +160,11 @@ sudo dmesg -T | grep -i -E 'NVRM|Xid|fallen off|oom'
 ```
 
 恢复：`pixi run gpu-recover`（= `docker compose restart strata`）。不要用 `recreate`，它会覆盖引擎日志。
+
+> **部署注意**：healthcheck 是容器配置项，合并本次改动后第一次 `docker compose up -d`
+> 会**重建** `qwen-strata`；重建时的 launch 会截断 `/data/state/strata/launch/*.engine.log`。
+> 根因未定位期间，重建前先留档现有现场：`pixi run gpu-logs`、`docker compose logs strata`
+> 以及当前 engine log，再执行重建。
 
 监控：`pixi run gpu-logs` 看 `qwen-gpu-watch` 每分钟的探测（只读，不建 CUDA 上下文）：
 `gpu=ok` / `gpu=eperm(/dev/nvidiactl)`、`api=ok/down`、`loaded=...`；首次失权记 `event=FIRST-FAIL`，

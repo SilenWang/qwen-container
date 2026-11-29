@@ -111,6 +111,15 @@ class HealthcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("loaded=true", result.stdout)
 
+    def test_old_image_without_health_falls_back_to_status(self) -> None:
+        # 旧镜像没有 /health（404）：只要 /v1/status 通，仍是 healthy
+        Api.health_status = 404
+        Api.status_body = {"loaded": True}
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("api=ok", result.stdout)
+        self.assertIn("loaded=true", result.stdout)
+
 
 class EvaluateTest(unittest.TestCase):
     def test_evaluate_matrix(self) -> None:

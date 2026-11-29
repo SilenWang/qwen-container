@@ -126,9 +126,16 @@ class ProbeTest(unittest.TestCase):
             with open(path, encoding="utf-8") as fh:
                 self.assertEqual(fh.read().splitlines(), ["a", "b", "c"])
 
-    def test_append_log_does_not_raise_on_unwritable_path(self) -> None:
-        gpu_watch.append_log("/definitely/not/here/gpu-watch.log", ["x"])  # 静默失败
-        gpu_watch.append_log(None, ["x"])
+    def test_append_log_falls_back_when_path_is_unwritable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fallback = os.path.join(tmp, "fallback.log")
+            gpu_watch.append_log("/definitely/not/here/gpu-watch.log", ["x"], fallback=fallback)
+            with open(fallback, encoding="utf-8") as fh:
+                self.assertEqual(fh.read().splitlines(), ["x"])
+            # path=None 时直接写 fallback
+            gpu_watch.append_log(None, ["y"], fallback=fallback)
+            with open(fallback, encoding="utf-8") as fh:
+                self.assertEqual(fh.read().splitlines(), ["x", "y"])
 
 
 class CommandLineTest(unittest.TestCase):
