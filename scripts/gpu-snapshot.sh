@@ -8,6 +8,7 @@
 #   bash scripts/gpu-snapshot.sh --pid <host-pid>     # 手动指定主进程 PID
 #
 # 必须在宿主机上跑（需要 docker CLI 读容器；不需要 docker socket 挂进容器，也不需要 privileged）。
+# 在容器里跑时会打印 WARNING：结果不是宿主视角。STRATA_DOCKERENV 可覆盖 /.dockerenv 的检测路径。
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,6 +18,7 @@ cd "$HERE"
 load_env "$HERE"
 
 CID="${STRATA_CONTAINER:-qwen-strata}"
+DOCKERENV="${STRATA_DOCKERENV:-/.dockerenv}"
 PID_OVERRIDE=""
 PRINT=0
 while [ $# -gt 0 ]; do
@@ -41,6 +43,9 @@ have() { command -v "$1" >/dev/null 2>&1; }
 {
   sec "时间 / 主机"
   echo "  $(date -Is)  host=$(hostname)  kernel=$(uname -r)"
+  if [ -e "$DOCKERENV" ]; then
+    echo "  WARNING: $DOCKERENV 存在 —— 当前在容器里运行，下面标「宿主」的视角其实来自这个容器；请到宿主机上执行本脚本。"
+  fi
 
   sec "容器与设备请求（DeviceRequests / Devices / Privileged）"
   if have docker && docker inspect "$CID" >/dev/null 2>&1; then

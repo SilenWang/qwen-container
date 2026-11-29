@@ -75,10 +75,13 @@ class GpuSnapshotTest(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_snapshot(self) -> tuple[subprocess.CompletedProcess[str], str]:
+    def run_snapshot(self, extra_env: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], str]:
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
         result = subprocess.run(
             ["bash", self.script, "--pid", "1"],        # /proc/1/cgroup 在测试环境里可读
-            cwd=self.tmp, env=self.env, capture_output=True, text=True, timeout=60,
+            cwd=self.tmp, env=env, capture_output=True, text=True, timeout=60,
         )
         files = sorted(glob.glob(os.path.join(self.tmp, "output", "gpu-snapshot-*.txt")))
         self.assertTrue(files, result.stdout + result.stderr)
@@ -114,6 +117,18 @@ class GpuSnapshotTest(unittest.TestCase):
         for forbidden in ("docker restart", "docker compose restart", "compose up", "compose rm",
                           "docker rm ", "docker kill", "docker run "):
             self.assertNotIn(forbidden, source, forbidden)
+
+    def test_warns_when_running_inside_a_container(self) -> None:
+        marker = os.path.join(self.tmp, "dockerenv")
+        pathlib.Path(marker).write_text("", encoding="utf-8")
+        _, text = self.run_snapshot({"STRATA_DOCKERENV": marker})
+        self.assertIn("WARNING", text)
+        self.assertIn("请到宿主机上执行", text)
+
+    def test_no_warning_on_the_host(self) -> None:
+        missing = os.path.join(self.tmp, "no-dockerenv-here")
+        _, text = self.run_snapshot({"STRATA_DOCKERENV": missing})
+        self.assertNotIn("WARNING", text)
 
     def test_help_prints_only_the_header(self) -> None:
         result = subprocess.run(["bash", self.script, "--help"], cwd=self.tmp,

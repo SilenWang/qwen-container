@@ -165,16 +165,20 @@ sudo dmesg -T | grep -i -E 'NVRM|Xid|fallen off|oom'
 > 会**重建** `qwen-strata`；重建时的 launch 会截断 `/data/state/strata/launch/*.engine.log`。
 > 根因未定位期间，重建前先留档现有现场：`pixi run gpu-logs`、`docker compose logs strata`
 > 以及当前 engine log，再执行重建。
+>
+> 注意：`docker compose up -d gpu-watch` 也会**连带重建** `strata`（`depends_on` 把它带进来），
+> 同样会截断 engine log。只想重建探针请用 `docker compose up -d --no-deps gpu-watch`。
 
 监控：`pixi run gpu-logs` 看 `qwen-gpu-watch` 每分钟的探测（只读，不建 CUDA 上下文）：
 `gpu=ok` / `gpu=eperm(/dev/nvidiactl)`、`api=ok/down`、`loaded=...`；首次失权记 `event=FIRST-FAIL`，
 恢复记 `event=RECOVERED down_for_s=...`，持续失权每 30 分钟告警一次（最多 3 次）。持久日志在
 `${STRATA_DATA_DIR}/state/gpu-watch.log`。
 
-**FIRST-FAIL 快照**：`gpu-watch` 在第一次失权时会自动写
-`${STRATA_DATA_DIR}/state/gpu-watch-first-fail-<时间>.txt`，记录本容器的 `/proc/self/cgroup`、
-三个设备的 inode / rdev / `open` errno，以及 `bpftool` 是否可用。主容器的 PID/cgroup 在另一个
-namespace，这条缺口会明确写成 `SKIP`。主容器侧的证据在**宿主机**上跑：
+**设备失权快照（DEVICE-FIRST-FAIL）**：`gpu-watch` 只在**第一次设备失权**时写
+`${STRATA_DATA_DIR}/state/gpu-watch-device-first-fail-<时间>.txt`（API 抖动、服务重启期间的短暂
+不可达不会占掉这个快照槽位），记录本容器的 `/proc/self/cgroup`、三个设备的 inode / rdev /
+`open` errno，以及 `bpftool` 是否可用。主容器的 PID/cgroup 在另一个 namespace，这条缺口会明确
+写成 `SKIP`。主容器侧的证据在**宿主机**上跑：
 
 ```bash
 pixi run gpu-snapshot        # 写到 output/gpu-snapshot-<时间>.txt

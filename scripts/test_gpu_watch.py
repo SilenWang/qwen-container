@@ -103,6 +103,9 @@ class TickTest(unittest.TestCase):
         lines = self.tick(True, "ok", "down", T0)
         self.assertTrue(any("api=down" in line for line in lines))
         self.assertIsNotNone(self.state.first_fail_at)
+        # API 抖动不是设备失权，不能占掉设备快照槽位
+        self.assertIsNone(self.state.device_first_fail_at)
+        self.assertFalse(any("DEVICE-FIRST-FAIL" in line for line in lines))
 
 
 class SnapshotTest(unittest.TestCase):
@@ -147,6 +150,46 @@ class SnapshotTest(unittest.TestCase):
                  mock.patch.object(gpu_watch, "api_state", return_value=("ok", False)):
                 gpu_watch.probe_once(state, ["/dev/nvidiactl"], "http://x", "/none", tmp, now=T0 + 700)
             self.assertEqual(len(os.listdir(tmp)), 2)   # 新一段故障写新快照
+
+    def test_api_downtime_does_not_consume_the_device_snapshot(self) -> None:
+        # 回归（审计）：同一段故障先 api=down + gpu=ok，随后 gpu=eperm，仍必须写设备快照
+        with tempfile.TemporaryDirectory() as tmp:
+            state = gpu_watch.WatchState()
+            with mock.patch.object(gpu_watch, "probe_gpu", return_value=(True, "ok")), \
+                 mock.patch.object(gpu_watch, "api_state", return_value=("down", None)):
+                first = gpu_watch.probe_once(state, ["/dev/nvidiactl"], "http://x", "/none", tmp, now=T0)
+            self.assertTrue(any("event=FIRST-FAIL" in line for line in first))
+            self.assertFalse(any("event=DEVICE-FIRST-FAIL" in line for line in first))
+            self.assertFalse(any("snapshot=" in line for line in first))
+            self.assertEqual(os.listdir(tmp), [])
+
+            with mock.patch.object(gpu_watch, "probe_gpu", return_value=(False, "eperm(/dev/nvidiactl)")), \
+                 mock.patch.object(gpu_watch, "api_state", return_value=("ok", False)):
+                second = gpu_watch.probe_once(state, ["/dev/nvidiactl"], "http://x", "/none", tmp, now=T0 + 60)
+            self.assertTrue(any("event=DEVICE-FIRST-FAIL" in line for line in second))
+            self.assertTrue(any("snapshot=" in line for line in second))
+            self.assertEqual(len(os.listdir(tmp)), 1)
+
+            with mock.patch.object(gpu_watch, "probe_gpu", return_value=(False, "eperm(/dev/nvidiactl)")), \
+                 mock.patch.object(gpu_watch, "api_state", return_value=("ok", False)):
+                third = gpu_watch.probe_once(state, ["/dev/nvidiactl"], "http://x", "/none", tmp, now=T0 + 120)
+            self.assertFalse(any("snapshot=" in line for line in third))
+            self.assertEqual(len(os.listdir(tmp)), 1)
+
+    def test_device_snapshot_reopens_after_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state = gpu_watch.WatchState()
+            with mock.patch.object(gpu_watch, "probe_gpu", return_value=(False, "eperm(/dev/nvidiactl)")), \
+                 mock.patch.object(gpu_watch, "api_state", return_value=("ok", False)):
+                gpu_watch.probe_once(state, ["/dev/nvidiactl"], "http://x", "/none", tmp, now=T0)
+            with mock.patch.object(gpu_watch, "probe_gpu", return_value=(True, "ok")), \
+                 mock.patch.object(gpu_watch, "api_state", return_value=("ok", False)):
+                gpu_watch.probe_once(state, ["/dev/nvidiactl"], "http://x", "/none", tmp, now=T0 + 600)
+            with mock.patch.object(gpu_watch, "probe_gpu", return_value=(False, "eperm(/dev/nvidiactl)")), \
+                 mock.patch.object(gpu_watch, "api_state", return_value=("ok", False)):
+                lines = gpu_watch.probe_once(state, ["/dev/nvidiactl"], "http://x", "/none", tmp, now=T0 + 700)
+            self.assertTrue(any("snapshot=" in line for line in lines))
+            self.assertEqual(len(os.listdir(tmp)), 2)
 
     def test_snapshot_notes_missing_bpftool(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

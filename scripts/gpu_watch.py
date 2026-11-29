@@ -77,7 +77,8 @@ HINT = "先保存现场（引擎日志/服务日志/dmesg），再 pixi run gpu-
 
 class WatchState:
     def __init__(self) -> None:
-        self.first_fail_at: float | None = None
+        self.first_fail_at: float | None = None          # 任一类失败（api 或设备）的起点
+        self.device_first_fail_at: float | None = None   # 第一次设备失权（快照只认这个）
         self.fail_streak = 0
         self.alerts = 0
         self.last_alert_at = 0.0
@@ -104,11 +105,13 @@ def tick(state: WatchState, gpu_ok: bool, gpu_detail: str, api: str, loaded: boo
     healthy = gpu_ok and api == "ok"
     if healthy:
         lines = [f"{ts} gpu=ok api=ok loaded={loaded_text}"]
-        if state.first_fail_at is not None:
-            down_for = int(now - state.first_fail_at)
+        if state.first_fail_at is not None or state.device_first_fail_at is not None:
+            since = state.first_fail_at if state.first_fail_at is not None else state.device_first_fail_at
+            down_for = int(now - since)
             lines.insert(0, f"{ts} event=RECOVERED down_for_s={down_for} "
-                            f"first_fail_at={timestamp(state.first_fail_at)}")
+                            f"first_fail_at={timestamp(since)}")
             state.first_fail_at = None
+            state.device_first_fail_at = None
             state.fail_streak = 0
             state.alerts = 0
             state.last_alert_at = 0.0
@@ -120,6 +123,11 @@ def tick(state: WatchState, gpu_ok: bool, gpu_detail: str, api: str, loaded: boo
         state.first_fail_at = now
         state.last_alert_at = 0.0
         lines.append(f"{ts} event=FIRST-FAIL gpu={gpu_detail} api={api} loaded={loaded_text} hint={HINT}")
+
+    # 设备快照只认「第一次设备失权」：API 抖动不能占掉唯一的快照槽位。
+    if not gpu_ok and state.device_first_fail_at is None:
+        state.device_first_fail_at = now
+        lines.append(f"{ts} event=DEVICE-FIRST-FAIL gpu={gpu_detail} api={api} loaded={loaded_text} hint={HINT}")
 
     due = state.last_alert_at == 0.0 or now - state.last_alert_at >= alert_every_s
     if state.fail_streak >= alert_after and due and state.alerts < max_alerts:
@@ -140,7 +148,7 @@ def _read_text(path: str) -> str:
 
 def first_fail_snapshot(devices: list[str], now: float, out_dir: str,
                         bpftool: str | None = None) -> tuple[str, str]:
-    """FIRST-FAIL 时写本容器侧快照，返回 (内容, 写入路径；写不进去为空)。
+    """第一次设备失权时写本容器侧快照，返回 (内容, 写入路径；写不进去为空)。
 
     只读：`/proc/self/cgroup`、设备 inode / rdev / open errno、bpftool 是否存在。
     主容器的 PID/cgroup 在另一个 namespace，本容器拿不到——这一条会明确写进 gaps，
@@ -177,7 +185,7 @@ def first_fail_snapshot(devices: list[str], now: float, out_dir: str,
     lines.append("SKIP: DeviceRequests / docker cgroup 路径 — 本容器没有 docker socket（设计如此）")
     lines.append("TODO: 宿主机上运行 `pixi run gpu-snapshot` 抓主容器 cgroup / eBPF / DeviceRequests")
     text = "\n".join(lines) + "\n"
-    name = f"gpu-watch-first-fail-{ts.replace(':', '')}.txt"
+    name = f"gpu-watch-device-first-fail-{ts.replace(':', '')}.txt"
     path = os.path.join(out_dir, name)
     try:
         os.makedirs(out_dir, exist_ok=True)
@@ -190,12 +198,12 @@ def first_fail_snapshot(devices: list[str], now: float, out_dir: str,
 
 def probe_once(state: WatchState, devices: list[str], url: str, key_file: str,
                snapshot_dir: str, now: float | None = None) -> list[str]:
-    """一次探测 + 首次失败快照。返回要写日志的行。"""
+    """一次探测 + 第一次设备失权快照。返回要写日志的行。"""
     now = time.time() if now is None else now
     gpu_ok, detail = probe_gpu(devices)
     api, loaded = api_state(url, key_file)
     lines = tick(state, gpu_ok, detail, api, loaded, now)
-    if any("event=FIRST-FAIL" in line for line in lines):
+    if any("event=DEVICE-FIRST-FAIL" in line for line in lines):
         _text, saved = first_fail_snapshot(devices, now, snapshot_dir)
         lines.append(f"{timestamp(now)} snapshot={saved or 'SKIP: snapshot dir unwritable'}")
     return lines
