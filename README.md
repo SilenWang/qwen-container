@@ -32,6 +32,8 @@ pixi run smoke            # 健康检查 + 模型列表 + 一次补全
 `gpu-watch` 每分钟记录一次 GPU 可访问性（`pixi run gpu-logs`）；长跑后容器失去 GPU 设备访问
 （`EPERM` / `NVML Unknown Error`）时，先用 `pixi run gpu-snapshot` 留档主容器 cgroup / eBPF 证据，
 再用 `pixi run gpu-recover` 恢复，详见 [docs/operations.md](docs/operations.md)。
+compose 已给 `strata` / `gpu-watch` 显式声明三个 NVIDIA 设备（legacy hook +
+`systemctl daemon-reload` 丢设备的官方 workaround）。
 
 ## 切换模型
 

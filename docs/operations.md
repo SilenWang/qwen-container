@@ -149,6 +149,20 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 
 `docker restart`（不是 `recreate`）可恢复；设备失权不会自愈。
 
+**根因（本机已确认）**：NVIDIA Container Toolkit 的 legacy hook（本机 1.20.1，`config.toml`
+的 `mode=auto` 仍选 legacy）只把设备写进容器创建时的过滤规则，不写进 systemd 的
+`50-DeviceAllow.conf`；宿主执行 `systemctl daemon-reload`（snapd 自动刷新等，本机
+11-29 04:48 连续 5 次）时，systemd 按自己那份清单重建设备过滤规则，NVIDIA 的 `195/507`
+不在清单里 → 长跑容器突然 `EPERM`。NVIDIA troubleshooting 有同条目；`--gpus all` 本身
+不写 `DeviceAllow`，显式 `--device` 才会。
+
+**仓库内 workaround**：`strata` 与 `gpu-watch` 都保留 `gpus: all`（负责注入驱动库），并显式
+声明 `/dev/nvidiactl`、`/dev/nvidia0`、`/dev/nvidia-uvm`，让它们进入 `DeviceAllow`；
+不使用未验证的 `/dev/nvidia-uvm-tools`。残余风险：设备号是固定的（nvidiactl 195:255、
+nvidia0 195:0、nvidia-uvm 507:0），驱动或设备号变化时需要同步更新；彻底方案（切 CDI 或
+升级 Toolkit）另行评估。**应用本改动会重建 `strata` 并截断
+`/data/state/strata/launch/*.engine.log`，先按上面步骤留档。**
+
 先取证（只读），再重启 —— 下一次 launch 会覆盖 `/data/state/strata/launch/*.engine.log`：
 
 ```bash

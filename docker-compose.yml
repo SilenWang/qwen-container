@@ -40,7 +40,19 @@ services:
     # "cannot create /run/strata-phase: Permission denied"。挂一个 uid 对齐的 tmpfs 给它写。
     tmpfs:
       - /run:rw,uid=${STRATA_UID:-1000},gid=${STRATA_GID:-1000},mode=0755,size=16m
+    # NVIDIA legacy hook（本机 Toolkit 1.20.1，config.toml 的 mode=auto 仍走 legacy）只在
+    # 容器创建时把设备写进过滤规则，不写进 systemd 的 50-DeviceAllow.conf。宿主执行
+    # `systemctl daemon-reload`（snapd 自动刷新等，本机 11-29 04:48 连续 5 次）时，systemd
+    # 会按自己那份清单重建设备过滤规则，NVIDIA 的 195/507 不在清单里 → 长跑容器突然失去
+    # GPU（官方 troubleshooting 记录在案，SIL-1041 本机已实测确认）。
+    # 保留 gpus: all 负责注入驱动库，再显式声明三个设备，让它们进入 DeviceAllow。
+    # 残余风险：设备号是固定的（nvidiactl 195:255、nvidia0 195:0、nvidia-uvm 507:0），
+    # 驱动或设备号变化时需要同步更新；不要加未验证的 /dev/nvidia-uvm-tools。
     gpus: all
+    devices:
+      - /dev/nvidiactl:/dev/nvidiactl
+      - /dev/nvidia0:/dev/nvidia0
+      - /dev/nvidia-uvm:/dev/nvidia-uvm
     ports:
       # 默认只绑本机回环；需要局域网 / 远程访问时把 STRATA_BIND_ADDR 改成 0.0.0.0
       # （服务强制要求 API key，但暴露到公网前仍建议加反代 + 认证）
@@ -156,8 +168,13 @@ services:
     depends_on:
       strata:
         condition: service_started
-    # 必须挂 GPU 才能探测设备节点；只 open，不占显存
+    # 必须挂 GPU 才能探测设备节点；只 open，不占显存。显式 devices 与 strata 同理：
+    # 挡住宿主 daemon-reload 后探针自己也丢 GPU（否则这个旁证一起失效）。
     gpus: all
+    devices:
+      - /dev/nvidiactl:/dev/nvidiactl
+      - /dev/nvidia0:/dev/nvidia0
+      - /dev/nvidia-uvm:/dev/nvidia-uvm
     user: "${STRATA_UID:-1000}:${STRATA_GID:-1000}"
     entrypoint: ["/opt/strata/terminal/python/bin/python3"]
     command: ["/opt/qwen/gpu_watch.py"]
