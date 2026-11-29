@@ -95,6 +95,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
         run systemctl show "$SCOPE" -p DevicePolicy -p DeviceAllow
       else
         noperm "systemctl show $SCOPE 被拒（需要 root 或 systemd 会话）"
+        echo "    最小命令：sudo systemctl show $SCOPE -p DevicePolicy -p DeviceAllow"
       fi
     else
       skip "没有 systemctl"
@@ -105,6 +106,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
         run cat "$f"
       else
         noperm "读不了 $f（systemd transient drop-in，需要 root）"
+        echo "    最小命令：sudo cat $f"
       fi
     done
   else

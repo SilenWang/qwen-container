@@ -139,6 +139,10 @@ class GpuSnapshotTest(unittest.TestCase):
         _, text = self.run_snapshot()
         self.assertIn("systemctl show docker-abc.scope 被拒", text)
         self.assertIn("读不了", text)
+        # 两个 NO-PERM 分支都要给出可直接复制的最小命令
+        self.assertIn("sudo systemctl show docker-abc.scope -p DevicePolicy -p DeviceAllow", text)
+        self.assertIn("sudo cat ", text)
+        self.assertIn("50-DeviceAllow.conf", text)
 
     def test_degrades_explicitly_when_bpftool_is_missing(self) -> None:
         os.unlink(os.path.join(self.tmp, "fakebin", "bpftool"))

@@ -160,9 +160,10 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 声明 `/dev/nvidiactl`、`/dev/nvidia0`、`/dev/nvidia-uvm`，让它们进入 `DeviceAllow`；
 不使用未验证的 `/dev/nvidia-uvm-tools`。
 
-边界：固定的是**设备节点路径**；major/minor 由 runc 在创建容器时按节点当时的值 `stat`
-得出，驱动换号会自动跟随。当前只覆盖 `nvidia0`（**单卡**）；上多卡或 MIG 时要同步增加
-`/dev/nvidia1…` 或 MIG 节点——漏列会让容器起不来（fail fast），或 reload 后其余卡掉。
+边界：固定的是**设备节点路径**；major/minor 在创建容器、生成 OCI/spec 时按节点当时的
+值 `stat` 得出，驱动换号会在**下次创建/重建容器**时自动跟随（已在运行的容器仍记着旧号）。
+当前只覆盖 `nvidia0`（**单卡**）；上多卡或 MIG 时要同步增加 `/dev/nvidia1…` 或 MIG 节点
+——漏列会让容器起不来（fail fast），或 reload 后其余卡掉。
 彻底方案（切 CDI 或升级 Toolkit）另行评估。**应用本改动会重建 `strata` 并截断
 `/data/state/strata/launch/*.engine.log`，先按上面步骤留档。**
 
