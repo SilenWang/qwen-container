@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""scripts/healthcheck.py 的单元测试：不需要 GPU / docker。
+
+覆盖 SIL-1041 的核心判定：
+- 模型已卸载（loaded=false）但 API 与 GPU 都正常 → healthy（不能再误判 unhealthy）；
+- GPU 设备打不开（EPERM / 缺失）→ unhealthy，输出里带 gpu=...；
+- API 不可达 → unhealthy。
+
+    pixi run test
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "healthcheck.py")
+sys.path.insert(0, HERE)
+
+import healthcheck  # noqa: E402 - 单测与被测脚本同目录
+
+
+class Api:
+    health_status = 200
+    health_body: dict | None = {"loaded": False}
+    status_body: dict = {"loaded": False}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_args) -> None:  # noqa: D401 - quiet test server
+        pass
+
+    def _send(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:  # noqa: N802 - http.server API
+        if self.path == "/health":
+            self._send(Api.health_status, Api.health_body or {})
+        elif self.path == "/v1/status":
+            self._send(200, Api.status_body)
+        else:
+            self._send(404, {"error": "not found"})
+
+
+class HealthcheckTest(unittest.TestCase):
+    def setUp(self) -> None:
+        Api.health_status = 200
+        Api.health_body = {"loaded": False}
+        Api.status_body = {"loaded": False}
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        fd, self.device = tempfile.mkstemp(prefix="fake-nvidiactl-")
+        os.close(fd)
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        os.unlink(self.device)
+
+    def run_cli(self, device: str | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, SCRIPT, "--url", self.url, "--gpu-device", device or self.device],
+            capture_output=True, text=True, timeout=10,
+        )
+
+    def test_unloaded_model_with_working_gpu_is_healthy(self) -> None:
+        # 正常卸载：loaded=false，但 API 与 GPU 都在 → 必须 healthy
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("api=ok", result.stdout)
+        self.assertIn("gpu=ok", result.stdout)
+        self.assertIn("loaded=false", result.stdout)
+
+    def test_loaded_model_with_working_gpu_is_healthy(self) -> None:
+        Api.health_body = {"loaded": True}
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("loaded=true", result.stdout)
+
+    def test_missing_gpu_device_is_unhealthy(self) -> None:
+        result = self.run_cli(device=os.path.join(tempfile.gettempdir(), "no-such-nvidiactl"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("gpu=missing", result.stdout)
+
+    def test_api_down_is_unhealthy(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("api=down", result.stdout)
+
+    def test_health_body_without_loaded_falls_back_to_status(self) -> None:
+        Api.health_body = {}
+        Api.status_body = {"loaded": True}
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("loaded=true", result.stdout)
+
+
+class EvaluateTest(unittest.TestCase):
+    def test_evaluate_matrix(self) -> None:
+        self.assertEqual(healthcheck.evaluate("ok", "ok", False)[0], 0)
+        self.assertEqual(healthcheck.evaluate("ok", "ok", None)[0], 0)
+        code, line = healthcheck.evaluate("ok", "eperm", False)
+        self.assertEqual(code, 1)
+        self.assertIn("gpu=eperm", line)
+        self.assertIn("relaunch is impossible", line)
+        self.assertEqual(healthcheck.evaluate("down", "ok", None)[0], 1)
+        self.assertEqual(healthcheck.evaluate("down", "eperm", None)[0], 1)
+
+    def test_gpu_state_missing_and_ok(self) -> None:
+        fd, path = tempfile.mkstemp()
+        os.close(fd)
+        try:
+            self.assertEqual(healthcheck.gpu_state(path), "ok")
+        finally:
+            os.unlink(path)
+        self.assertEqual(healthcheck.gpu_state("/definitely/not/here"), "missing")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

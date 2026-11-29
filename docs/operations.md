@@ -34,7 +34,9 @@ pixi run key           # 打印 API key（要等容器 healthy 之后才有）
 pixi run smoke         # 冒烟：健康检查 + 模型列表 + 一次补全 + 吞吐
 pixi run longctx       # 长上下文召回实测（needle）
 pixi run idle-logs     # 空闲释放看门狗日志
-pixi run test          # 空闲释放看门狗单元测试
+pixi run gpu-logs      # GPU 可访问性探针日志（首次失权 / 恢复时间）
+pixi run gpu-recover   # GPU 设备失权后的人工恢复（restart strata；先保存现场）
+pixi run test          # 单元测试：空闲释放 / 健康检查 / GPU 探针
 pixi run recreate      # 改了 .env 后按新配置重建容器
 pixi run restart       # 重启（不重读 .env）
 pixi run stop          # 停止（卸载模型，释放显存与内存）
@@ -132,6 +134,32 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 0.2.19 镜像自带的是 0.1.65，它会把 3072 个专家全塞进显存（日志里 `experts 8.60 GB` 一个不少），
 12 GiB 必然爆。用 0.2.21 及以上镜像（内置 0.1.67）即可，日志会显示
 `Engine for Inkling-2-Mini` 为 0.1.67 且专家数少于全量；不需要手动 `strata update`。
+
+**空闲卸载后第一次请求 503，容器内 `nvidia-smi` 报 `Failed to initialize NVML: Unknown Error`**（SIL-1041）：
+长跑的 `qwen-strata` 容器会失去 NVIDIA 设备 cgroup 访问 —— `open('/dev/nvidiactl')` 返回 `EPERM`，
+而 `/dev/null` 等标准设备正常；此时 API 还活着、模型 `loaded=false`，但引擎重新加载时 `exit code 1`，
+Strata 三次后熔断返回 503。`docker restart`（不是 `recreate`）可恢复；设备失权不会自愈。
+
+先取证（只读），再重启 —— 下一次 launch 会覆盖 `/data/state/strata/launch/*.engine.log`：
+
+```bash
+docker inspect qwen-strata --format '{{json .State.Health}}'
+docker exec qwen-strata sh -lc 'nvidia-smi; ls -l /dev/nvidia*'   # NVML Unknown Error 即命中
+docker inspect qwen-strata --format 'Memory={{.HostConfig.Memory}} oomkilled={{.State.OOMKilled}}'
+nvidia-smi                                                        # 宿主正常 = 容器设备句柄失效
+sudo dmesg -T | grep -i -E 'NVRM|Xid|fallen off|oom'
+```
+
+恢复：`pixi run gpu-recover`（= `docker compose restart strata`）。不要用 `recreate`，它会覆盖引擎日志。
+
+监控：`pixi run gpu-logs` 看 `qwen-gpu-watch` 每分钟的探测（只读，不建 CUDA 上下文）：
+`gpu=ok` / `gpu=eperm(/dev/nvidiactl)`、`api=ok/down`、`loaded=...`；首次失权记 `event=FIRST-FAIL`，
+恢复记 `event=RECOVERED down_for_s=...`，持续失权每 30 分钟告警一次（最多 3 次）。持久日志在
+`${STRATA_DATA_DIR}/state/gpu-watch.log`。
+
+健康检查语义：`scripts/healthcheck.py` 用 `/health` 可达 + GPU 设备可打开判定；`loaded=false`
+（空闲卸载）是 **healthy**，GPU 打不开才是 **unhealthy**。镜像自带的那条用 `/v1/models` 是否非空，
+会把正常卸载误判成 unhealthy。
 
 **整机卡住 / 内存被吃满**：Strata 要往内存里装几十 GB，首次加载 1–3 分钟机器很卡属正常；
 长期不够就换小档（Flash-Next 用 `Q2_0` / `coder`，35B-A3B 用 `UD-Q4_K_XL`）或在 `.env` 设

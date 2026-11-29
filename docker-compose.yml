@@ -51,6 +51,8 @@ services:
       - ${STRATA_DATA_DIR:-./strata-data}:/data
       # 可选：已经有一份 GGUF 分片目录时挂进来（默认 ./models），配合 STRATA_MODEL_PATH=/models 使用
       - ${STRATA_MODEL_HOST_DIR:-./models}:/models:ro
+      # 健康检查脚本：区分「模型已卸载」与「GPU 设备不可用」
+      - ./scripts/healthcheck.py:/opt/qwen/healthcheck.py:ro
     environment:
       # ========================================================================
       # 模型选择：切换模型只改这三项（.env 里由 pixi run model-* 帮你改）
@@ -102,7 +104,17 @@ services:
     shm_size: 2gb
     # 停止时要把模型从内存/显存里卸干净，Docker 默认 10s 太短
     stop_grace_period: 2m
-    # 健康检查用镜像自带的（GET /v1/models + key），首次下载 / 加载期间显示 starting
+    # 健康检查：API /health 可达 + GPU 设备能打开才算 healthy。
+    # 镜像自带的那条用 /v1/models 是否非空，空闲卸载后必然 unhealthy（把正常卸载误判成故障）；
+    # GPU 设备失权（open /dev/nvidiactl → EPERM、nvidia-smi → NVML Unknown Error）才是真故障，
+    # 此时引擎重载一定失败（SIL-1041）。
+    healthcheck:
+      test: ["CMD", "/opt/strata/terminal/python/bin/python3", "/opt/qwen/healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # 首次下载 / 加载可能几小时，这段时间内的失败不计入 retries
+      start_period: 2h
 
   idle-unload:
     # 默认 30 分钟没有新请求就调用 Strata 的 POST /unload，卸载模型、释放显存和内存；
@@ -128,5 +140,36 @@ services:
       - ${STRATA_DATA_DIR:-./strata-data}:/data:ro
       - ./scripts/idle_unload.py:/opt/qwen/idle_unload.py:ro
     # 这个容器没有服务端口，不需要镜像自带的 HTTP 健康检查
+    healthcheck:
+      test: ["NONE"]
+
+  gpu-watch:
+    # 每分钟记录一次 GPU 可访问性（只读）：open /dev/nvidiactl 与 /health，不建 CUDA 上下文、
+    # 不触发推理。长跑后的 qwen-strata 可能失去 NVIDIA 设备 cgroup 访问（EPERM / NVML Unknown
+    # Error），症状是空闲卸载后下一次请求重载失败、Strata 返回 503（SIL-1041）。
+    # 本容器只记录与告警，不自动重启：docker restart 需要 docker socket，且下一次 launch 会
+    # 覆盖 /data/state/strata/launch/*.engine.log；恢复命令是 pixi run gpu-recover。
+    image: ${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.21-cuda13}
+    container_name: qwen-gpu-watch
+    restart: on-failure
+    init: true
+    depends_on:
+      strata:
+        condition: service_started
+    # 必须挂 GPU 才能探测设备节点；只 open，不占显存
+    gpus: all
+    user: "${STRATA_UID:-1000}:${STRATA_GID:-1000}"
+    entrypoint: ["/opt/strata/terminal/python/bin/python3"]
+    command: ["/opt/qwen/gpu_watch.py"]
+    environment:
+      STRATA_URL: http://strata:8080
+      STRATA_KEY_FILE: /data/state/api-key
+      STRATA_GPU_WATCH_INTERVAL_S: ${STRATA_GPU_WATCH_INTERVAL_S:-60}
+      STRATA_GPU_WATCH_LOG: /data/state/gpu-watch.log
+    volumes:
+      # rw：把带时间戳的探测追加到数据目录，容器重建后仍能回看首次失权 / 恢复时间
+      - ${STRATA_DATA_DIR:-./strata-data}:/data
+      - ./scripts/gpu_watch.py:/opt/qwen/gpu_watch.py:ro
+      - ./scripts/healthcheck.py:/opt/qwen/healthcheck.py:ro
     healthcheck:
       test: ["NONE"]
