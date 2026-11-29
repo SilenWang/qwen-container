@@ -16,6 +16,7 @@ socket，而且会覆盖 `/data/state/strata/launch/*.engine.log`（下一次 la
   STRATA_KEY_FILE              API key，默认 /data/state/api-key
   STRATA_GPU_WATCH_INTERVAL_S  探测间隔，默认 60
   STRATA_GPU_WATCH_LOG         追加日志，默认 /data/state/gpu-watch.log（不可写退回 /tmp/gpu-watch.log）
+  STRATA_GPU_SNAPSHOT_DIR      FIRST-FAIL 快照目录，默认 /data/state
   STRATA_GPU_DEVICES           逗号分隔的设备，默认 /dev/nvidiactl,/dev/nvidia0,/dev/nvidia-uvm
 """
 
@@ -24,6 +25,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import os
+import shutil
 import sys
 import time
 
@@ -128,6 +130,77 @@ def tick(state: WatchState, gpu_ok: bool, gpu_detail: str, api: str, loaded: boo
     return lines
 
 
+def _read_text(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError as exc:
+        return f"SKIP: {path}: {exc.strerror}"
+
+
+def first_fail_snapshot(devices: list[str], now: float, out_dir: str,
+                        bpftool: str | None = None) -> tuple[str, str]:
+    """FIRST-FAIL 时写本容器侧快照，返回 (内容, 写入路径；写不进去为空)。
+
+    只读：`/proc/self/cgroup`、设备 inode / rdev / open errno、bpftool 是否存在。
+    主容器的 PID/cgroup 在另一个 namespace，本容器拿不到——这一条会明确写进 gaps，
+    不在采集上开 privileged / docker socket。
+    """
+    ts = timestamp(now)
+    tool = bpftool if bpftool is not None else shutil.which("bpftool")
+    lines = [
+        f"time={ts}",
+        "source=gpu-watch（本容器；主容器在另一个 PID namespace，完整现场用宿主侧 pixi run gpu-snapshot）",
+        "== /proc/self/cgroup ==",
+        _read_text("/proc/self/cgroup"),
+        "== devices ==",
+    ]
+    for dev in devices:
+        try:
+            st = os.stat(dev)
+        except OSError as exc:
+            lines.append(f"{dev} stat_failed errno={exc.errno}({exc.strerror})")
+            continue
+        try:
+            fd = os.open(dev, os.O_RDONLY)
+        except OSError as exc:
+            opened = f"open=errno={exc.errno}({exc.strerror})"
+        else:
+            os.close(fd)
+            opened = "open=ok"
+        lines.append(f"{dev} inode={st.st_ino} rdev={os.major(st.st_rdev)}:{os.minor(st.st_rdev)} "
+                     f"mode={oct(st.st_mode & 0o7777)} {opened}")
+    lines.append("== bpftool ==")
+    lines.append(f"bpftool={tool}" if tool else "SKIP: bpftool not found in this container")
+    lines.append("== gaps（明确记录，不用 privileged / docker socket 补） ==")
+    lines.append("SKIP: qwen-strata /proc/<pid>/cgroup — 本容器与主容器 PID namespace 不同")
+    lines.append("SKIP: DeviceRequests / docker cgroup 路径 — 本容器没有 docker socket（设计如此）")
+    lines.append("TODO: 宿主机上运行 `pixi run gpu-snapshot` 抓主容器 cgroup / eBPF / DeviceRequests")
+    text = "\n".join(lines) + "\n"
+    name = f"gpu-watch-first-fail-{ts.replace(':', '')}.txt"
+    path = os.path.join(out_dir, name)
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    except OSError:
+        return text, ""
+    return text, path
+
+
+def probe_once(state: WatchState, devices: list[str], url: str, key_file: str,
+               snapshot_dir: str, now: float | None = None) -> list[str]:
+    """一次探测 + 首次失败快照。返回要写日志的行。"""
+    now = time.time() if now is None else now
+    gpu_ok, detail = probe_gpu(devices)
+    api, loaded = api_state(url, key_file)
+    lines = tick(state, gpu_ok, detail, api, loaded, now)
+    if any("event=FIRST-FAIL" in line for line in lines):
+        _text, saved = first_fail_snapshot(devices, now, snapshot_dir)
+        lines.append(f"{timestamp(now)} snapshot={saved or 'SKIP: snapshot dir unwritable'}")
+    return lines
+
+
 def append_log(path: str | None, lines: list[str], fallback: str = FALLBACK_LOG) -> None:
     """追加到 path；写不进去（数据目录只读等）就退回 fallback；都失败时只剩 stdout。"""
     tried: set[str] = set()
@@ -154,15 +227,14 @@ def main(argv: list[str] | None = None) -> int:
     log_path = os.environ.get("STRATA_GPU_WATCH_LOG", DEFAULT_LOG)
     interval = max(10.0, float(os.environ.get("STRATA_GPU_WATCH_INTERVAL_S", DEFAULT_INTERVAL_S)))
     devices = [d.strip() for d in os.environ.get("STRATA_GPU_DEVICES", DEFAULT_DEVICES).split(",") if d.strip()]
+    snapshot_dir = os.environ.get("STRATA_GPU_SNAPSHOT_DIR", "/data/state")
     if not log_path:
         log_path = "/tmp/gpu-watch.log"
 
     state = WatchState()
 
     def once() -> None:
-        gpu_ok, detail = probe_gpu(devices)
-        api, loaded = api_state(url, key_file)
-        lines = tick(state, gpu_ok, detail, api, loaded, time.time())
+        lines = probe_once(state, devices, url, key_file, snapshot_dir)
         for line in lines:
             print(line, flush=True)
         append_log(log_path, lines)

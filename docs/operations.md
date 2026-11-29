@@ -171,6 +171,20 @@ sudo dmesg -T | grep -i -E 'NVRM|Xid|fallen off|oom'
 恢复记 `event=RECOVERED down_for_s=...`，持续失权每 30 分钟告警一次（最多 3 次）。持久日志在
 `${STRATA_DATA_DIR}/state/gpu-watch.log`。
 
+**FIRST-FAIL 快照**：`gpu-watch` 在第一次失权时会自动写
+`${STRATA_DATA_DIR}/state/gpu-watch-first-fail-<时间>.txt`，记录本容器的 `/proc/self/cgroup`、
+三个设备的 inode / rdev / `open` errno，以及 `bpftool` 是否可用。主容器的 PID/cgroup 在另一个
+namespace，这条缺口会明确写成 `SKIP`。主容器侧的证据在**宿主机**上跑：
+
+```bash
+pixi run gpu-snapshot        # 写到 output/gpu-snapshot-<时间>.txt
+```
+
+它只读（不 restart / recreate / rm），收集 `DeviceRequests`、`/proc/<pid>/cgroup`、
+`bpftool cgroup show` / `prog show`、宿主与容器内 `/dev/nvidia*` inode、容器内 `open` errno、
+近 24h die/oom/kill/destroy/restart、宿主 `nvidia-smi` 与 dmesg；工具缺失或无权限时写
+`SKIP` / `NO-PERM`。不需要 privileged，也不需要把 docker socket 挂进容器。
+
 健康检查语义：`scripts/healthcheck.py` 用 `/health` 可达 + GPU 设备可打开判定；`loaded=false`
 （空闲卸载）是 **healthy**，GPU 打不开才是 **unhealthy**。镜像自带的那条用 `/v1/models` 是否非空，
 会把正常卸载误判成 unhealthy。
