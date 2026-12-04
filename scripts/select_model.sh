@@ -58,7 +58,14 @@ if [ "$FAMILY" = "qwen4-35b-a3b" ]; then
   image="${image:-ghcr.io/niko1221/strata:0.2.24-cuda13}"
   tag="${image##*:}"
   minor="$(printf '%s' "$tag" | sed -n 's/^0\.2\.\([0-9][0-9]*\).*/\1/p')"
-  if [ -n "$minor" ] && [ "$minor" -lt 26 ]; then
+  if [ -z "$minor" ]; then
+    # latest-cuda13 / 不带 tag：现在都指向 0.2.24，解析不出版本就按拒绝处理，别赌它就是新的
+    echo "拒绝切换：无法从 STRATA_IMAGE=$image 读出 0.2.x 版本号，Qwen4-35B-A3B 需要 Strata 0.2.26+（strata-q4-lite 引擎 0.1.74）。" >&2
+    echo "latest-cuda13 和不带 tag 的写法目前都指向 0.2.24；请显式写 ...:0.2.26-cuda13（或更高）再执行本命令。" >&2
+    echo ".env 未改动，正在跑的服务不受影响。" >&2
+    exit 2
+  fi
+  if [ "$minor" -lt 26 ]; then
     echo "拒绝切换：Qwen4-35B-A3B 需要 Strata 0.2.26+ 镜像（strata-q4-lite 引擎 0.1.74），当前 STRATA_IMAGE=$tag。" >&2
     echo "ghcr 上还没发布 0.2.26，现在重建容器会让服务起不来；.env 未改动，正在跑的服务不受影响。" >&2
     echo "镜像发布后先在 .env 里改成 STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.26-cuda13（见 docs/models.md），再执行本命令。" >&2
