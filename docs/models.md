@@ -53,29 +53,52 @@
 
 > 这些数字是参考值；实际速度取决于显卡、内存带宽、CPU 和磁盘，本项目不承诺具体数值。
 
-## Qwen3.6-35B-A3B
+## Qwen4-35B-A3B
 
 | 项目 | 值 |
 |---|---|
-| 模型 | `Qwen3.6-35B-A3B`（MoE：35B 总参 / 每 token 激活约 3B，256 专家 / top-8） |
-| 权重来源 | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF`（首启自动下载，Strata 用它的 MTP 草稿层） |
-| 启动参数 | `STRATA_FAMILY=qwen36` + `STRATA_MODEL=UD-Q4_K_XL` |
-| 分档 | `UD-Q4_K_XL`（默认）/ `UD-Q6_K_XL` / `Q8_0` |
-| 上下文 | 12G 卡上 Strata 建议 32K；显存够时可到 128K |
-| 显存 / 内存 | 12 GB 显存 + 32 GiB 内存起 |
-| 磁盘 | 22.9–37.8 GB 权重 + 预处理包/草稿层，建议 NVMe |
+| 模型 | `Qwen4-35B-A3B`（MoE：35B 总参 / 每 token 激活约 3B，40 层、256 专家 / top-8；每 4 层 1 个 full-attention、中间 3 个 GDN 层） |
+| 权重来源 | Unsloth `unsloth/Qwen4-35B-A3B-GGUF`（默认 `UD-Q4_K_XL`，两个分片 + `mmproj-BF16.gguf`）；Strata 自己的 `.strata` 三档来自 `strata-engine/Qwen4-35B-A3B-Strata` |
+| 启动参数 | `STRATA_FAMILY=qwen4-35b-a3b` + `STRATA_MODEL=UD-Q4_K_XL` |
+| 分档 | Unsloth GGUF：`UD-Q4_K_XL`（默认）/ `UD-IQ4_XS` / `UD-IQ3_XXS`；Strata `.strata`：`Compact` / `Balanced` / `Ultra` |
+| 上下文 | 默认 128K；Unsloth GGUF 最长 1M，`.strata` 三档最长 512K（0.2.26）；12G 卡建议 32K |
+| 显存 / 内存 | `UD-Q4_K_XL` 主干整份约 22 GiB 显存；12G 卡装不下的专家落内存/SSD，内存推荐 64 GiB |
+| 磁盘 | 下载约 37 GB（两分片 24.7 + 11.5 GB，加 `mmproj` 0.9 GB）+ 首次安装的 trunk view / pack / 草稿层约 27 GB |
 
-| 档位 | 文件大小 | 启动需内存 | 说明 |
-|---|---:|---:|---|
-| `UD-Q4_K_XL` | 22.9 GB | 32 GB | 4-bit（Unsloth Dynamic），最小，12G 卡推荐 |
-| `UD-Q6_K_XL` | 32.6 GB | 44 GB | 6-bit，更接近原模型 |
-| `Q8_0` | 37.8 GB | 52 GB | 8-bit，最接近原模型 |
+| 档位 | 主干大小 | 说明 |
+|---|---:|---|
+| `UD-Q4_K_XL` | 24.7 GB + PLE 表 11.5 GB | 默认；Unsloth Dynamic 4-bit，12G 卡靠 `expert-cache auto` 把专家放内存 |
+| `UD-IQ4_XS` | 20.5 GB + PLE 表 11.5 GB | 更小更快，24G 卡可整份进显存 |
+| `UD-IQ3_XXS` | 17.2 GB + PLE 表 11.5 GB | 最小的量化，面向 12–16G 卡 |
+| `Compact` | 11.49 GB + PLE 表 11.52 GB | Strata `.strata` 档，12–16G 卡 |
+| `Balanced` | 22.64 GB + PLE 表 11.52 GB | Strata `.strata` 档，24G 卡 |
+| `Ultra` | 28.08 GB + PLE 表 11.52 GB | Strata `.strata` 档，32G 以上 |
 
-这个家族走 Strata 自己的引擎路径（`src/qwen35`，按 GGUF 的架构自动切换），支持图片输入
-（`STRATA_VISION=on` 会多下约 0.9 GB 的 `mmproj-F16.gguf`）和并发请求（`STRATA_PARALLEL=2..8`）。
-它**不**走 Flash-Next 的 pack 机制：`MODEL` 直接对应 Unsloth 的档位名，`STRATA_FAMILY` 必须写成 `qwen36`。
+这个家族有自己的引擎组件 **`strata-q4-lite`**（架构 `qwen4exp_q4_lite`，起始版本 **0.1.74**，随
+Strata **0.2.26** 发布）：`.strata` 三档和 Unsloth GGUF 都走它。`MODEL` 直接写档位名，
+`STRATA_FAMILY` 必须写成 `qwen4-35b-a3b`。长上下文靠 int8 KV（10 个 full-attention 层的 K/V，
+30 个 GDN 层只保留固定状态），另有 PLE n-gram 表、MTP 草稿层和可选的视觉塔（`mmproj`，约 0.9 GB）。
 
-> Intel Arc 与 Mac 引擎不支持这个家族；NVIDIA / AMD 可用。
+### 镜像要求：等 0.2.26
+
+**当前 ghcr 上只发布到 `0.2.24-cuda13`（引擎 `0.1.72`），还没有 `strata-q4-lite`，所以这个档位暂时跑不起来。**
+本仓库的脚本、preflight、文档已经按新家族就绪；0.2.26 镜像一上 ghcr，把 `.env` 改成：
+
+```bash
+STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.26-cuda13
+```
+
+再 `pixi run model-35b` 即可。核对镜像里的引擎版本：
+
+```bash
+docker image inspect ghcr.io/niko1221/strata:0.2.26-cuda13 \
+  --format '{{index .Config.Labels "com.strata.engine"}}'   # 期望 0.1.74
+```
+
+`pixi run model-35b` 切到低于 0.2.26 的镜像时会直接打印这条提醒，不会等到容器重建才报错。
+
+> 0.2.26 是上游 app / Terminal / 引擎的版本号；Docker 镜像 tag 由发布流水线单独推，两者可能不同步。
+> 12G 卡上 32K 上下文是保守值；显存和内存都够时可以调大 `STRATA_CONTEXT`，但 12G 卡 + 32K 更稳。
 
 ## Inkling 2 Mini（Thinking Machines Lab）
 

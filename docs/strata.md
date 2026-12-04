@@ -9,11 +9,11 @@
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `STRATA_FAMILY` | `qwen` | `qwen` = Flash-Next 的 ISTA-DASLab 原版分档；`qwen36` = Qwen3.6-35B-A3B；`inkling-2-mini` = Inkling 2 Mini；另有 `unsloth` / `coder` / `swift` 等 |
-| `STRATA_MODEL` | `IQ2_XS` | 档位名；Flash-Next 用 `Q2_0` / `IQ2_XS` / `IQ3_XXS` / `IQ3_S`，35B-A3B 用 `UD-Q4_K_XL` / `UD-Q6_K_XL` / `Q8_0`，Inkling 用 `SQ-10` / `SQ-15` / `SQ-20`；留空由 Strata 按显卡自选 |
+| `STRATA_FAMILY` | `qwen` | `qwen` = Flash-Next 的 ISTA-DASLab 原版分档；`qwen4-35b-a3b` = Qwen4-35B-A3B；`inkling-2-mini` = Inkling 2 Mini；另有 `unsloth` / `coder` / `swift` 等 |
+| `STRATA_MODEL` | `IQ2_XS` | 档位名；Flash-Next 用 `Q2_0` / `IQ2_XS` / `IQ3_XXS` / `IQ3_S`，Qwen4-35B-A3B 的 Unsloth GGUF 用 `UD-Q4_K_XL` / `UD-IQ4_XS` / `UD-IQ3_XXS`、`.strata` 用 `Compact` / `Balanced` / `Ultra`，Inkling 用 `SQ-10` / `SQ-15` / `SQ-20`；留空由 Strata 按显卡自选 |
 | `STRATA_PRESET` | `flash-next` | Strata 在数据目录里保存运行参数的槽位名；每个模型各用一个，切换不会互相覆盖 |
-| `STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.21-cuda13` | cuda13 要驱动 580+；GTX 10 / P100 / V100 或驱动 575–579 用 `cuda12`。0.2.21 起镜像自带 `strata-inkling` 0.1.67（四级 MoE：显存不足时冷专家自动放内存/SSD） |
-| `STRATA_CONTEXT` | `128k` | 32k / 64k / 128k / 256k，或直接写 token 数；35B-A3B 在 12G 卡上建议 32k，Inkling 常用 32k（可到 256k） |
+| `STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.24-cuda13` | cuda13 要驱动 580+；GTX 10 / P100 / V100 或驱动 575–579 用 `cuda12`。0.2.21 起镜像自带 `strata-inkling` 0.1.67（四级 MoE：显存不足时冷专家自动放内存/SSD）。**Qwen4-35B-A3B 要 0.2.26+**（`strata-q4-lite` 0.1.74），ghcr 目前只到 0.2.24，见 [models.md](models.md) |
+| `STRATA_CONTEXT` | `128k` | 32k / 64k / 128k / 256k，或直接写 token 数；Qwen4-35B-A3B 在 12G 卡上建议 32k（模型可到 1M），Inkling 常用 32k（可到 256k） |
 | `STRATA_KV` | `int8` | 会话 KV 格式；`q4_0` 省一半内存 |
 | `STRATA_VISION` | `off` | 图片输入；`on` 会多下约 0.9 GB 的读取器（12G 卡上跑 CPU） |
 | `STRATA_TUNE` | `skip` | `quick` 首启做一次硬件校准（5–20 分钟，只做一次） |
@@ -22,8 +22,8 @@
 | `STRATA_IDLE_UNLOAD_S` | `1800` | 空闲释放：多少秒没有新请求就卸载模型（0 = 关闭）；由 `idle-unload` 辅助容器执行 |
 | `STRATA_IDLE_POLL_S` | `60` | 空闲检查间隔（秒）；阈值误差不超过这个值 |
 | `STRATA_SET` | 空 | 高级引擎参数，空格分隔 `KEY=VALUE`（等价于 `strata launch --set`） |
-| `STRATA_SOURCE` | 空 | 模型下载源：空 = HuggingFace，`modelscope` = 魔搭（国内）。**只作用于 Qwen 家族** |
-| `HF_ENDPOINT` | 空 | HuggingFace 镜像站，如 `https://hf-mirror.com`。**只作用于 Qwen 家族** |
+| `STRATA_SOURCE` | 空 | 模型下载源：空 = HuggingFace，`modelscope` = 魔搭（国内）。**只作用于 Flash-Next（`qwen` 家族）** |
+| `HF_ENDPOINT` | 空 | HuggingFace 镜像站，如 `https://hf-mirror.com`。**只作用于 Flash-Next（`qwen` 家族）** |
 | `STRATA_INKLING_SOURCE` | 空 | Inkling 2 Mini 的下载 base（完整 URL）；空 = `https://huggingface.co/strata-engine/Inkling-2-Mini-Strata/resolve/main`。魔搭的 base 见[国内网络](#国内网络modelscope-或-hf-镜像) |
 | `STRATA_API_KEY` | 空 | 16 字符以上；空 = 首启自动生成并存进数据目录 |
 | `STRATA_DATA_DIR` | `./strata-data` | 宿主机数据目录（挂到容器 `/data`）；已下好模型时指过去可避免重复下载 |
@@ -38,18 +38,23 @@
 | 家族 | 内容 | 来源 | 体积 |
 |---|---|---|---:|
 | Flash-Next | GGUF 分片（按档位选） | `ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF` 的 `IQ2_XS/` 等子目录 | 66–84 GB |
-| 35B-A3B | GGUF 分片 | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` | 约 23 GB |
+| Qwen4-35B-A3B（GGUF） | GGUF 两分片 + `mmproj` | `unsloth/Qwen4-35B-A3B-GGUF` | 约 37 GB（另加约 27 GB 本地准备） |
+| Qwen4-35B-A3B（`.strata`） | `.strata` 档位 + PLE 表 | `strata-engine/Qwen4-35B-A3B-Strata` | 23–40 GB |
 | Inkling 2 Mini | `.strata` 包（按档位选） | `strata-engine/Inkling-2-Mini-Strata` | 10.5–19.4 GB |
 
-Qwen 两档另会在本地生成预处理包 / 草稿层（`packs/`，约 2 GB）。Flash-Next 的草稿层默认用 **DFlash2**（约 0.8 GB），
-**不会**下 MTP 那 6 GB；只有显式 `--drafting mtp` 才会去取 MTP 张量。35B-A3B 自带 MTP 草稿层，由 Strata 自己准备。
+Flash-Next 另会在本地生成预处理包 / 草稿层（`packs/`，约 2 GB）；草稿层默认用 **DFlash2**（约 0.8 GB），
+**不会**下 MTP 那 6 GB，只有显式 `--drafting mtp` 才会去取 MTP 张量。
+
+Qwen4-35B-A3B 的 Unsloth GGUF 会在首次安装时生成 40 层 trunk view、专家 pack 和 MTP 草稿层（约 27 GB，
+不含在上面 37 GB 的下载里）；`.strata` 三档则另下 11.5 GB 的 PLE n-gram 表。
 
 Inkling 2 Mini 是 Strata 自己的 `.strata` 打包格式，不再生成预处理包：自带 DSpark 草稿层，
 开图另下 `Inkling-2-Mini-Vision.strata`（0.64 GB）。
 
 ### 国内网络：ModelScope 或 HF 镜像
 
-Qwen 两档两选一，都写在 `.env` 里，改完 `pixi run recreate`：
+Flash-Next 两选一，都写在 `.env` 里，改完 `pixi run recreate`（Qwen4-35B-A3B 走 Unsloth 的
+HuggingFace 仓库，不受这两个变量控制）：
 
 - **魔搭 ModelScope**（推荐）：同名仓库、同路径，Strata 原生支持 —— `STRATA_SOURCE=modelscope`。
   Flash-Next 在 `https://www.modelscope.cn/models/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF`
@@ -111,15 +116,15 @@ docker run -d --name qwen-strata --gpus all \
   -p 127.0.0.1:8080:8080 \
   --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120 \
   -v /mnt/raid/llm_models:/data \
-  -e FAMILY=qwen36 -e MODEL=UD-Q4_K_XL -e PRESET=qwen36-35b \
+  -e FAMILY=qwen4-35b-a3b -e MODEL=UD-Q4_K_XL -e PRESET=qwen4-35b-a3b \
   -e CONTEXT=32k -e KV=int8 \
-  ghcr.io/niko1221/strata:0.2.21-cuda13
+  ghcr.io/niko1221/strata:0.2.26-cuda13
 ```
 
 Inkling 2 Mini 用 `FAMILY=inkling-2-mini MODEL=SQ-10 PRESET=inkling-2-mini`（12G 卡 32K 可用，冷专家自动落内存/SSD；需要 0.2.21+ 镜像的引擎 0.1.67）。
 
 `MODEL` 必须和数据目录里已下载的档位一致。不传 `API_KEY` 时会自动生成并存在 `/data/state/api-key`，
-用 `docker exec qwen-strata strata launch --show-key --preset qwen36-35b` 查看。
+用 `docker exec qwen-strata strata launch --show-key --preset qwen4-35b-a3b` 查看。
 
 ## 注意事项
 
@@ -127,7 +132,7 @@ Inkling 2 Mini 用 `FAMILY=inkling-2-mini MODEL=SQ-10 PRESET=inkling-2-mini`（1
   等 `pixi run ps` 显示 `healthy` 再取。想固定 key 就在 `.env` 设 `STRATA_API_KEY`（16 字符以上），首启就会用它。
 - **等服务的超时**：`pixi run smoke` / `pixi run longctx` 默认等 1 小时（`STRATA_READY_TIMEOUT` 秒）；
   首启下载更久就 `STRATA_READY_TIMEOUT=21600 pixi run smoke`。
-- **首次启动会下载模型**（Flash-Next 66–84 GB / 35B-A3B 约 23 GB / Inkling 10.5–19.4 GB）
+- **首次启动会下载模型**（Flash-Next 66–84 GB / Qwen4-35B-A3B 约 37 GB / Inkling 10.5–19.4 GB）
   + 预处理包/草稿层，到数据目录。
   这期间 `docker ps` 显示 `starting`（不是 unhealthy），进度看 `pixi run logs`。
   下载可断点续传，中断后重新 `pixi run up` 会接着下。磁盘建议 SSD/NVMe —— 专家权重会按需从盘上读。

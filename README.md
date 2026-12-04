@@ -9,7 +9,7 @@ OpenAI / Anthropic 兼容的本地模型服务。引擎是 [Strata](https://gith
 | 模型 | 启动参数 | 上下文 | 权重 | 内存 | 特点 |
 |---|---|---|---|---|---|
 | Qwen3.8-Flash-Next（默认） | `FAMILY=qwen` `MODEL=IQ2_XS` | 128K（可到 256K） | 66–84 GB，首启自动下载 | `IQ2_XS` 约 46 GiB，建议 64 GiB | 更大更强，MoE 512 专家/层 |
-| Qwen3.6-35B-A3B | `FAMILY=qwen36` `MODEL=UD-Q4_K_XL` | 32K（12G 卡；显存够可到 128K） | 22.9 GB，首启自动下载 | 32 GiB 起 | 更小更快，MoE 256 专家/层，每 token 激活约 3B |
+| Qwen4-35B-A3B | `FAMILY=qwen4-35b-a3b` `MODEL=UD-Q4_K_XL` | 32K（12G 卡；模型可到 1M） | 下载约 37 GB（另需约 27 GB 本地准备），首启自动下载 | 64 GiB 推荐（12G 卡专家落内存/SSD） | 更小更快，40 层 / 256 专家 top-8，每 token 激活约 3B；需 Strata 0.2.26+ 镜像 |
 | Inkling 2 Mini | `FAMILY=inkling-2-mini` `MODEL=SQ-10` | 32K（可到 256K，最长 1M） | 10.5 GB，首启自动下载 | 16 GiB 起 | 26.4B / 3.4B 激活，12G 卡 32K 可用（冷专家自动放内存/SSD） |
 
 地址统一是 `http://127.0.0.1:8080/v1`，**必须带 API key**（首启自动生成，`pixi run key` 查看）。
@@ -41,13 +41,13 @@ compose 已给 `strata` / `gpu-watch` 显式声明三个 NVIDIA 设备（legacy 
 
 ```bash
 pixi run model-inkling    # 切到 Inkling 2 Mini（12G 卡推荐：SQ-10，32K 可用）
-pixi run model-35b        # 切到 Qwen3.6-35B-A3B
+pixi run model-35b        # 切到 Qwen4-35B-A3B（需 0.2.26+ 镜像）
 pixi run model-flash      # 切回 Qwen3.8-Flash-Next（默认）
 ```
 
 也可以手改 `.env` 里的 `STRATA_FAMILY` / `STRATA_MODEL` / `STRATA_PRESET`，再 `pixi run recreate`。
 12G 卡一次只加载一个模型，切换就是卸载旧模型、加载新模型；所有模型共用一个数据目录，
-已下载的权重和各自的 preset（`flash-next` / `qwen36-35b` / `inkling-2-mini`）都保留，
+已下载的权重和各自的 preset（`flash-next` / `qwen4-35b-a3b` / `inkling-2-mini`）都保留，
 切回来不会重新下载。
 
 > Inkling 2 Mini 支持魔搭与 HuggingFace（国内推荐魔搭，注意 `resolve/master`），
@@ -55,11 +55,12 @@ pixi run model-flash      # 切回 Qwen3.8-Flash-Next（默认）
 
 ## 从旧版本升级
 
-旧版本跑两个容器（`qwen36-35b-a3b` + `qwen38-flash-next`），新版只有一个 `qwen-strata`，默认都用 8080，
+旧版本跑两个容器（一个 35B、一个 Flash-Next），新版只有一个 `qwen-strata`，默认都用 8080，
 旧容器不删会撞端口：
 
 ```bash
-docker rm -f qwen36-35b-a3b qwen38-flash-next   # 先停掉旧服务（数据在卷里，不会丢）
+docker ps -a --format '{{.Names}}'    # 找到旧的两个容器名（形如 <旧-35B> / <旧-Flash-Next>）
+docker rm -f <旧-35B-容器> <旧-Flash-Next-容器>   # 先停掉旧服务（数据在卷里，不会丢）
 pixi run up
 ```
 
@@ -99,6 +100,6 @@ compose v2 + nvidia-container-toolkit；pixi。内存 32 GiB 起，跑 Flash-Nex
 ## License
 
 - 本仓库的脚本与配置：Apache-2.0（见 [LICENSE](./LICENSE)）
-- Qwen3.6-35B-A3B 权重：Apache-2.0；Qwen3.8-Flash-Next 权重：Qwen 社区许可（见各自 HuggingFace 模型页）
+- Qwen4-35B-A3B 权重：Qwen 模型许可（见 Qwen/Qwen4-35B-A3B 模型卡）；Qwen3.8-Flash-Next 权重：Qwen 社区许可（见各自 HuggingFace 模型页）
 - Inkling 2 Mini 权重（`strata-engine/Inkling-2-Mini-Strata`）：Apache-2.0
 - Strata：MIT

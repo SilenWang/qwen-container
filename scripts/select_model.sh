@@ -2,7 +2,7 @@
 # 切换模型：改写 .env 里的 FAMILY / MODEL / PRESET，再重建容器。
 #
 #   pixi run model-flash     # Qwen3.8-Flash-Next（默认）
-#   pixi run model-35b       # Qwen3.6-35B-A3B
+#   pixi run model-35b       # Qwen4-35B-A3B（Unsloth GGUF，需 Strata 0.2.26+ 镜像）
 #   pixi run model-inkling   # Inkling 2 Mini（12G 卡 100% 显存）
 #
 # 所有模型共用一个 Strata 服务和一个数据目录；切换只是换容器启动参数，
@@ -25,12 +25,12 @@ case "${1:-}" in
     NOTE="下载约 68 GB，内存建议 64 GiB"
     ;;
   35b)
-    FAMILY=qwen36
+    FAMILY=qwen4-35b-a3b
     MODEL=UD-Q4_K_XL
-    PRESET=qwen36-35b
+    PRESET=qwen4-35b-a3b
     CTX_HINT=32k
-    LABEL="Qwen3.6-35B-A3B（qwen36 / UD-Q4_K_XL）"
-    NOTE="下载约 23 GB，内存 32 GiB 起"
+    LABEL="Qwen4-35B-A3B（qwen4-35b-a3b / UD-Q4_K_XL）"
+    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；需 Strata 0.2.26+ 镜像（strata-q4-lite 引擎）"
     ;;
   inkling)
     FAMILY=inkling-2-mini
@@ -41,7 +41,7 @@ case "${1:-}" in
     NOTE="下载约 10.5 GB，12G 卡 32K 可用（冷专家自动放内存/SSD），内存 16 GiB 起；魔搭 / HuggingFace 均可"
     ;;
   *)
-    echo "用法：$0 flash|35b|inkling" >&2
+    echo "用法：$0 flash|35b|inkling（35b = Qwen4-35B-A3B）" >&2
     exit 2
     ;;
 esac
@@ -80,6 +80,18 @@ else
     echo "上下文还是默认值或别的档位常用值 $cur_ctx，按 $MODEL 改写为 STRATA_CONTEXT=$CTX_HINT（显存够可以调回去）"
   elif [ "$cur_ctx" != "$CTX_HINT" ]; then
     echo "注意：当前 STRATA_CONTEXT=$cur_ctx，$MODEL 的常用值是 $CTX_HINT（显存不够会 OOM，够用就可以保留）"
+  fi
+fi
+
+# Qwen4-35B-A3B 由 Strata 0.2.26 起的 strata-q4-lite 引擎（0.1.74）提供；ghcr 上还没推这个 tag 时先提示，
+# 免得切过去重建容器才发现镜像里没有对应引擎。
+if [ "$FAMILY" = "qwen4-35b-a3b" ]; then
+  image="$(grep '^STRATA_IMAGE=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+  tag="${image##*:}"
+  minor="$(printf '%s' "$tag" | sed -n 's/^0\.2\.\([0-9][0-9]*\).*/\1/p')"
+  if [ -n "$minor" ] && [ "$minor" -lt 26 ]; then
+    echo "注意：Qwen4-35B-A3B 需要 Strata 0.2.26+ 镜像（strata-q4-lite 引擎 0.1.74），当前是 $tag（0.2.24 及更早的引擎跑不了这个家族）。" >&2
+    echo "      0.2.26 镜像发布后设 STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.26-cuda13，见 docs/models.md。" >&2
   fi
 fi
 

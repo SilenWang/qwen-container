@@ -1,14 +1,14 @@
 # 本地 LLM 推理服务：一个 Strata 服务，三个模型按需切换（说明见 README）。
 #
 #   Qwen3.8-Flash-Next   FAMILY=qwen            MODEL=IQ2_XS       宿主 127.0.0.1:8080
-#   Qwen3.6-35B-A3B      FAMILY=qwen36          MODEL=UD-Q4_K_XL   宿主 127.0.0.1:8080
+#   Qwen4-35B-A3B        FAMILY=qwen4-35b-a3b   MODEL=UD-Q4_K_XL   宿主 127.0.0.1:8080
 #   Inkling 2 Mini       FAMILY=inkling-2-mini  MODEL=SQ-10        宿主 127.0.0.1:8080
 #
 # 所有模型共用这一个服务，没有第二个模型容器（另有一个很小的空闲释放看门狗
 # idle-unload，不占 GPU）。切换模型就是换下面 environment 里的 FAMILY / MODEL /
 # PRESET 三个值，然后重建容器：
 #
-#   pixi run model-35b       # 切到 Qwen3.6-35B-A3B（改写 .env 并重建容器）
+#   pixi run model-35b       # 切到 Qwen4-35B-A3B（改写 .env 并重建容器；需 0.2.26+ 镜像）
 #   pixi run model-inkling   # 切到 Inkling 2 Mini（12G 卡推荐档）
 #   pixi run model-flash     # 切回 Qwen3.8-Flash-Next
 #
@@ -24,11 +24,13 @@ name: qwen-strata
 
 services:
   strata:
-    # 固定版本 tag（可用 `latest-cuda13`，或换成 0.2.21-cuda13 等已验证版本）
+    # 固定版本 tag（可用 `latest-cuda13`，或换成 0.2.24-cuda13 等已验证版本）
     # cuda13：RTX 20/30/40/50 + 驱动 580+；cuda12：GTX 10 / P100 / V100，或驱动 575–579
     # 0.2.21 起镜像自带 strata-inkling 0.1.67：Inkling 纳入 GPU+内存+CPU+SSD 四级 MoE，
     # 显存装不下时自动把冷专家放到内存/SSD，32K+ 上下文还会自动把 KV 卸载到 host。
-    image: ${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.21-cuda13}
+    # Qwen4-35B-A3B 需要 0.2.26 起的 strata-q4-lite 引擎（0.1.74）；ghcr 上目前最新是 0.2.24
+    #（引擎 0.1.72），0.2.26 镜像发布后把 STRATA_IMAGE 改成 ...:0.2.26-cuda13。
+    image: ${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.24-cuda13}
     container_name: qwen-strata
     restart: unless-stopped
     # NVIDIA GPU 透传（等价 docker run --gpus all）
@@ -72,7 +74,7 @@ services:
       # ========================================================================
       # 模型选择：切换模型只改这三项（.env 里由 pixi run model-* 帮你改）
       #   Flash-Next  ：FAMILY=qwen            MODEL=IQ2_XS      PRESET=flash-next
-      #   35B-A3B     ：FAMILY=qwen36          MODEL=UD-Q4_K_XL  PRESET=qwen36-35b
+      #   Qwen4-35B-A3B：FAMILY=qwen4-35b-a3b  MODEL=UD-Q4_K_XL  PRESET=qwen4-35b-a3b
       #   Inkling 2 Mini：FAMILY=inkling-2-mini MODEL=SQ-10      PRESET=inkling-2-mini
       # PRESET 是 Strata 在数据目录里存运行参数的槽位名；每个模型各用一个，
       # 切来切去不会互相覆盖各自调好的上下文 / 并发设置。
@@ -81,7 +83,7 @@ services:
       MODEL: ${STRATA_MODEL:-IQ2_XS}
       PRESET: ${STRATA_PRESET:-flash-next}
       # 上下文：32k / 64k / 128k / 256k，或直接写 token 数
-      # 128k 是 Flash-Next 的实测值；35B-A3B 在 12G 卡上 Strata 建议 32k（显存不够时按卡自动选）
+      # 128k 是 Flash-Next 的实测值；Qwen4-35B-A3B 在 12G 卡上建议 32k（模型本身可到 1M）
       # Inkling 2 Mini 默认 32k（可到 256k，最长 1M）
       CONTEXT: ${STRATA_CONTEXT:-128k}
       # 已经下好的 GGUF 分片目录（容器内路径，通常 /models）；留空 = 让 Strata 自己下载
@@ -102,7 +104,7 @@ services:
       # 高级引擎参数，空格分隔 KEY=VALUE，等价于 `strata launch --set`（一般留空）
       STRATA_SET: ${STRATA_SET:-}
       # 模型下载源：空 = HuggingFace（默认）；modelscope = 魔搭（国内，路径一致）
-      # 只作用于 Qwen 家族；Inkling 用下面的 STRATA_INKLING_SOURCE 单独指定
+      # 只作用于 Flash-Next（`qwen` 家族）；Qwen4-35B-A3B 走 Unsloth 仓库，Inkling 用下面的 STRATA_INKLING_SOURCE 单独指定
       STRATA_SOURCE: ${STRATA_SOURCE:-}
       # HuggingFace 镜像站（可选，例如 https://hf-mirror.com）；与 STRATA_SOURCE 二选一
       HF_ENDPOINT: ${HF_ENDPOINT:-}
@@ -135,7 +137,7 @@ services:
     # 默认 30 分钟没有新请求就调用 Strata 的 POST /unload，卸载模型、释放显存和内存；
     # 下一次请求由 Strata 自动重新加载。STRATA_IDLE_UNLOAD_S=0 关闭。
     # 和主服务用同一个镜像（不重复下载），只跑 Python，不占 GPU。
-    image: ${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.21-cuda13}
+    image: ${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.24-cuda13}
     container_name: qwen-idle-unload
     restart: on-failure
     init: true
@@ -164,7 +166,7 @@ services:
     # Error），症状是空闲卸载后下一次请求重载失败、Strata 返回 503（SIL-1041）。
     # 本容器只记录与告警，不自动重启：docker restart 需要 docker socket，且下一次 launch 会
     # 覆盖 /data/state/strata/launch/*.engine.log；恢复命令是 pixi run gpu-recover。
-    image: ${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.21-cuda13}
+    image: ${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.24-cuda13}
     container_name: qwen-gpu-watch
     restart: on-failure
     init: true

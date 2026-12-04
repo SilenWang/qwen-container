@@ -1,6 +1,6 @@
 [workspace]
 name = "qwen-strata"
-description = "12G 显存本地 LLM：一个 Strata 服务承载 Qwen3.8-Flash-Next 与 Qwen3.6-35B-A3B，pixi 管依赖 + 容器运行"
+description = "12G 显存本地 LLM：一个 Strata 服务承载 Qwen3.8-Flash-Next 与 Qwen4-35B-A3B，pixi 管依赖 + 容器运行"
 channels = ["conda-forge"]
 platforms = ["linux-64"]
 
@@ -32,7 +32,7 @@ key        = { cmd = "docker compose exec -T strata sh -c 'strata launch --show-
 # ---------------- 选模型 ----------------
 # 同一个服务，切换模型 = 改 .env 的 FAMILY / MODEL / PRESET 并重建容器。
 model-flash = { cmd = "bash scripts/select_model.sh flash", description = "切到 Qwen3.8-Flash-Next（qwen / IQ2_XS）并重建容器" }
-model-35b   = { cmd = "bash scripts/select_model.sh 35b", description = "切到 Qwen3.6-35B-A3B（qwen36 / UD-Q4_K_XL）并重建容器" }
+model-35b   = { cmd = "bash scripts/select_model.sh 35b", description = "切到 Qwen4-35B-A3B（qwen4-35b-a3b / UD-Q4_K_XL）并重建容器（需 0.2.26+ 镜像）" }
 model-inkling   = { cmd = "bash scripts/select_model.sh inkling", description = "切到 Inkling 2 Mini（inkling-2-mini / SQ-10，12G 卡 32K 可用，冷专家自动放内存/SSD）并重建容器" }
 
 # ---------------- 验收 / 调参 ----------------
