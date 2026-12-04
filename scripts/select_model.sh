@@ -51,6 +51,28 @@ if [ ! -f .env ]; then
   cp .env.example .env
 fi
 
+# Qwen4-35B-A3B 要 Strata 0.2.26 起的 strata-q4-lite 引擎（0.1.74）。镜像没到就先拒绝：
+# 只写好 .env 再 force-recreate，会把正在跑的服务换成一个起不了这个家族的容器。
+if [ "$FAMILY" = "qwen4-35b-a3b" ]; then
+  image="$(grep '^STRATA_IMAGE=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+  image="${image:-ghcr.io/niko1221/strata:0.2.24-cuda13}"
+  tag="${image##*:}"
+  minor="$(printf '%s' "$tag" | sed -n 's/^0\.2\.\([0-9][0-9]*\).*/\1/p')"
+  if [ -z "$minor" ]; then
+    # latest-cuda13 / 不带 tag：现在都指向 0.2.24，解析不出版本就按拒绝处理，别赌它就是新的
+    echo "拒绝切换：无法从 STRATA_IMAGE=$image 读出 0.2.x 版本号，Qwen4-35B-A3B 需要 Strata 0.2.26+（strata-q4-lite 引擎 0.1.74）。" >&2
+    echo "latest-cuda13 和不带 tag 的写法目前都指向 0.2.24；请显式写 ...:0.2.26-cuda13（或更高）再执行本命令。" >&2
+    echo ".env 未改动，正在跑的服务不受影响。" >&2
+    exit 2
+  fi
+  if [ "$minor" -lt 26 ]; then
+    echo "拒绝切换：Qwen4-35B-A3B 需要 Strata 0.2.26+ 镜像（strata-q4-lite 引擎 0.1.74），当前 STRATA_IMAGE=$tag。" >&2
+    echo "ghcr 上还没发布 0.2.26，现在重建容器会让服务起不来；.env 未改动，正在跑的服务不受影响。" >&2
+    echo "镜像发布后先在 .env 里改成 STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.26-cuda13（见 docs/models.md），再执行本命令。" >&2
+    exit 2
+  fi
+fi
+
 set_env() {
   local key="$1" value="$2"
   if grep -q "^${key}=" .env; then
@@ -80,18 +102,6 @@ else
     echo "上下文还是默认值或别的档位常用值 $cur_ctx，按 $MODEL 改写为 STRATA_CONTEXT=$CTX_HINT（显存够可以调回去）"
   elif [ "$cur_ctx" != "$CTX_HINT" ]; then
     echo "注意：当前 STRATA_CONTEXT=$cur_ctx，$MODEL 的常用值是 $CTX_HINT（显存不够会 OOM，够用就可以保留）"
-  fi
-fi
-
-# Qwen4-35B-A3B 由 Strata 0.2.26 起的 strata-q4-lite 引擎（0.1.74）提供；ghcr 上还没推这个 tag 时先提示，
-# 免得切过去重建容器才发现镜像里没有对应引擎。
-if [ "$FAMILY" = "qwen4-35b-a3b" ]; then
-  image="$(grep '^STRATA_IMAGE=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)"
-  tag="${image##*:}"
-  minor="$(printf '%s' "$tag" | sed -n 's/^0\.2\.\([0-9][0-9]*\).*/\1/p')"
-  if [ -n "$minor" ] && [ "$minor" -lt 26 ]; then
-    echo "注意：Qwen4-35B-A3B 需要 Strata 0.2.26+ 镜像（strata-q4-lite 引擎 0.1.74），当前是 $tag（0.2.24 及更早的引擎跑不了这个家族）。" >&2
-    echo "      0.2.26 镜像发布后设 STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.26-cuda13，见 docs/models.md。" >&2
   fi
 fi
 

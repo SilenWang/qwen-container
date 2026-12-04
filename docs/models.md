@@ -95,7 +95,8 @@ docker image inspect ghcr.io/niko1221/strata:0.2.26-cuda13 \
   --format '{{index .Config.Labels "com.strata.engine"}}'   # 期望 0.1.74
 ```
 
-`pixi run model-35b` 切到低于 0.2.26 的镜像时会直接打印这条提醒，不会等到容器重建才报错。
+`pixi run model-35b` 发现镜像低于 0.2.26 时会直接拒绝（exit 2）：`.env` 不改、容器不重建，
+正在跑的服务不受影响。改好 `STRATA_IMAGE` 再执行同一条命令即可。
 
 > 0.2.26 是上游 app / Terminal / 引擎的版本号；Docker 镜像 tag 由发布流水线单独推，两者可能不同步。
 > 12G 卡上 32K 上下文是保守值；显存和内存都够时可以调大 `STRATA_CONTEXT`，但 12G 卡 + 32K 更稳。
