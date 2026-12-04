@@ -20,7 +20,7 @@ bad()  { printf '  \033[31m✗\033[0m %s\n' "$*"; fails=$((fails + 1)); }
 # ver_ge A B：A >= B 时返回 0（按版本号比较，如 580.65.06 vs 580）
 ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
 
-STRATA_IMAGE="${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.21-cuda13}"
+STRATA_IMAGE="${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.24-cuda13}"
 STRATA_PORT="${STRATA_PORT:-8080}"
 STRATA_BIND_ADDR="${STRATA_BIND_ADDR:-127.0.0.1}"
 STRATA_FAMILY="${STRATA_FAMILY:-qwen}"
@@ -58,6 +58,11 @@ if command -v nvidia-smi >/dev/null 2>&1; then
     fi
     if [ "$STRATA_FAMILY" = "inkling-2-mini" ] && [ "${vram_mib:-0}" -ge 8000 ] && [ "${vram_mib:-0}" -lt 12000 ]; then
       warn "显存 ${vram_mib} MiB 能跑 Inkling SQ-10，但不足 12 GiB：部分专家会留在内存 / SSD（streaming），比整份进显存慢"
+    fi
+    # Qwen4 的 UD-Q4_K_XL 整份 trunk 要约 22 GiB 显存；12 GiB 卡靠 expert-cache auto 把装不下的专家放内存，
+    # 能跑但更依赖内存带宽（上游推荐 64 GiB 内存），所以只提示不拦。
+    if [ "$STRATA_FAMILY" = "qwen4-35b-a3b" ] && [ "${vram_mib:-0}" -ge 12000 ] && [ "${vram_mib:-0}" -lt 22000 ]; then
+      warn "显存 ${vram_mib} MiB 低于 Qwen4-35B-A3B UD-Q4_K_XL 整份加载的约 22 GiB：装不下的专家会从内存/SSD 按需读取（能跑，速度更吃内存带宽）"
     fi
     driver="$(printf '%s' "$gpu" | awk -F', ' '{print $3}' | tr -dc '0-9.')"
   else
@@ -100,14 +105,20 @@ awk '/MemTotal/{printf "  内存总量：%.1f GiB\n", $2/1048576}' /proc/meminfo
 
 # 各档位启动时要放进内存的专家权重 + 下载体积（GB），每个家族一张表。
 # ram_reserve：Qwen 两档的 need_ram 只是权重侧占用，另留 8 GiB 系统余量；
-# Inkling 的官方数字已是整机内存门槛，不再加余量。
+# Inkling 与 Qwen4 的官方数字已是整机内存门槛，不再加余量。
+# ram_soft=1：低于该数字只警告（上游写明 "a warning below it, never a refusal"），不算自检失败。
 ram_reserve=8
+ram_soft=0
 case "$STRATA_FAMILY" in
-  qwen36)
+  qwen4-35b-a3b)
+    # Unsloth GGUF：need_ram 是上游推荐的整机内存（专家 + 10.7 GiB PLE 表都放内存）；
+    # need_disk = 下载（两分片 + mmproj）约 37 GB + 首次安装的 trunk view / pack 约 27 GB。
+    ram_reserve=0
+    ram_soft=1
     case "$(printf '%s' "$STRATA_MODEL" | tr 'a-z' 'A-Z')" in
-      UD-Q4_K_XL) need_ram=32; need_disk=23 ;;
-      UD-Q6_K_XL) need_ram=44; need_disk=33 ;;
-      Q8_0)       need_ram=52; need_disk=38 ;;
+      UD-Q4_K_XL) need_ram=64; need_disk=64 ;;
+      UD-IQ4_XS)  need_ram=64; need_disk=56 ;;
+      UD-IQ3_XXS) need_ram=64; need_disk=49 ;;
       *)          need_ram=0;  need_disk=0 ;;
     esac
     ;;
@@ -136,6 +147,8 @@ esac
 if [ "$need_ram" -gt 0 ]; then
   if [ "$mem_gib" -ge "$((need_ram + ram_reserve))" ]; then
     ok "内存 ${mem_gib} GiB 满足 $STRATA_MODEL（约需 ${need_ram} GiB$([ "$ram_reserve" -gt 0 ] && printf ' + 系统余量')）"
+  elif [ "$ram_soft" = 1 ]; then
+    warn "内存 ${mem_gib} GiB 低于 $STRATA_MODEL 推荐的 ${need_ram} GiB：能跑，但更多专家会落到内存/SSD，速度会变慢"
   elif [ "$mem_gib" -ge "$need_ram" ]; then
     warn "内存 ${mem_gib} GiB 跑 $STRATA_MODEL 偏紧（约需 ${need_ram} GiB + 系统余量）"
   else

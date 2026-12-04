@@ -102,7 +102,7 @@ def chat(prompt: str, max_tokens: int = 256, key: str = "", model: str = "strata
          timeout: float = 600, disable_thinking: bool = True) -> dict:
     """发一次 chat 补全。
 
-    Flash-Next / 35B-A3B 默认会先输出思考段：思考会把 max_tokens 吃光，正文（content）
+    Flash-Next / Qwen4-35B-A3B 默认会先输出思考段：思考会把 max_tokens 吃光，正文（content）
     变成空字符串，短回复的脚本就会误判失败。所以默认用 chat_template_kwargs 关掉思考，
     短 max_tokens 也能直接拿到正文。确实需要思考段时传 disable_thinking=False。
     """
