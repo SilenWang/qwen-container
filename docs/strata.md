@@ -121,6 +121,9 @@ docker run -d --name qwen-strata --gpus all \
   ghcr.io/niko1221/strata:0.2.26-cuda13
 ```
 
+> 上面的 `0.2.26-cuda13` 是 Qwen4-35B-A3B 需要的镜像，但 ghcr 目前只发布到 `0.2.24-cuda13`，
+> 现在照抄会 `manifest unknown`。先跑 Flash-Next / Inkling（用 `0.2.24-cuda13`），等 0.2.26 镜像上线再切这个家族。
+
 Inkling 2 Mini 用 `FAMILY=inkling-2-mini MODEL=SQ-10 PRESET=inkling-2-mini`（12G 卡 32K 可用，冷专家自动落内存/SSD；需要 0.2.21+ 镜像的引擎 0.1.67）。
 
 `MODEL` 必须和数据目录里已下载的档位一致。不传 `API_KEY` 时会自动生成并存在 `/data/state/api-key`，
