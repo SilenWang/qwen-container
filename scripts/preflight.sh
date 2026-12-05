@@ -20,7 +20,7 @@ bad()  { printf '  \033[31m✗\033[0m %s\n' "$*"; fails=$((fails + 1)); }
 # ver_ge A B：A >= B 时返回 0（按版本号比较，如 580.65.06 vs 580）
 ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
 
-STRATA_IMAGE="${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.24-cuda13}"
+STRATA_IMAGE="${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.27-cuda13}"
 STRATA_PORT="${STRATA_PORT:-8080}"
 STRATA_BIND_ADDR="${STRATA_BIND_ADDR:-127.0.0.1}"
 STRATA_FAMILY="${STRATA_FAMILY:-qwen}"
