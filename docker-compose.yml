@@ -26,7 +26,7 @@ services:
   strata:
     # 固定版本 tag（可用 `latest-cuda13`，或换成 0.2.27-cuda13 等已验证版本）
     # cuda13：RTX 20/30/40/50 + 驱动 580+；cuda12：GTX 10 / P100 / V100，或驱动 575–579
-    # 0.2.21 起镜像自带 strata-inkling 0.1.67：Inkling 纳入 GPU+内存+CPU+SSD 四级 MoE，
+    # 0.2.21 起镜像自带 strata-inkling（0.2.27 里是 0.1.73）：Inkling 纳入 GPU+内存+CPU+SSD 四级 MoE，
     # 显存装不下时自动把冷专家放到内存/SSD，32K+ 上下文还会自动把 KV 卸载到 host。
     # Qwen4-35B-A3B 要 0.2.26 起的 strata-q4-lite 引擎（0.1.74）；0.2.27 镜像已自带。
     # 注意 label `com.strata.engine` 报的是主引擎（0.1.73），q4-lite 在 components/shapes 下，别拿 label 判断。

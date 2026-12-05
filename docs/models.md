@@ -103,10 +103,11 @@ docker run --rm --entrypoint sh ghcr.io/niko1221/strata:0.2.27-cuda13 \
 
 ## Inkling 2 Mini（Thinking Machines Lab）
 
-Strata 0.2.21 起的镜像自带 `strata-inkling` **0.1.67**（容器 label `com.strata.engine` 可直接核对）。
+Strata 0.2.21 起的镜像自带 `strata-inkling`（0.2.21 里是 **0.1.67**，0.2.27 里是 **0.1.73**；
+用 `ls $STRATA_COMPONENTS_DIR/shapes/inkling2/engine` 核对，label `com.strata.engine` 报的是主引擎）。
 0.2.20 起这个引擎把 Inkling 纳入 GPU + 内存 + CPU + SSD 的**四级 MoE**：显存装不下的冷专家自动放到内存/SSD，
 32K 以上上下文还会自动把 KV 卸载到 host。0.2.19 镜像里只有 0.1.65，没有这层机制，12 GiB 卡跑 SQ-10 32K 会因
-3072 个专家全部进显存而 CUDA OOM，所以本仓库默认镜像从 0.2.19 升到了 0.2.21。
+3072 个专家全部进显存而 CUDA OOM，所以本仓库当时把默认镜像从 0.2.19 升到了 0.2.21（现为 0.2.27）。
 26.4B 参数、每 token 激活 3.4B（中间层循环 3 次，
 按 48 次虚拟访问算 5.4B），支持 1M 上下文、文字 + 图片输入、OpenAI 兼容的 tool calling。
 
@@ -135,7 +136,7 @@ Strata 0.2.21 起的镜像自带 `strata-inkling` **0.1.67**（容器 label `com
 - 想看图片：`.env` 设 `STRATA_VISION=on`，多下 0.64 GB，12G 卡上图片读取器跑 CPU
 
 > 显存内加载未在本仓库逐档实测（开发机 `nvidia-smi` 报 NVML 错误、没有可用 GPU）。
-> 上表的显存 / 内存数字来自官方模型卡与 Strata `inkling_fit` 规则（0.2.21 / 引擎 0.1.67），
+> 上表的显存 / 内存数字来自官方模型卡与 Strata `inkling_fit` 规则（0.2.21 起；0.2.21 引擎 0.1.67，0.2.27 为 0.1.73），
 > 下载体积与 `strata launch --plan` 的输出一致（镜像内已核对）。
 
 > Hy4-Flash（`strata-engine/Hy4-Flash-Strata`）需要 64 GiB 内存和约 130 GB 磁盘，暂未纳入本容器。

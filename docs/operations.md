@@ -126,14 +126,14 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 
 **切了模型但服务还是旧的**：`.env` 改了没重建容器。`pixi run recreate`；`restart` 不重读配置。
 
-**镜像升到 0.2.21 后第一次切到 Inkling 2 Mini**：镜像自带 `strata-inkling` 0.1.67，
+**镜像升到 0.2.21 后第一次切到 Inkling 2 Mini**：0.2.21 起镜像自带 `strata-inkling`（0.2.27 里是 0.1.73），
 不需要另装，也不需要首启升级（组件目录只读不影响）；切换只会下载模型包。老镜像（0.2.11）不认这个 family，`FAMILY` 写 `inkling-2-mini` 会报模型不存在 ——
 先 `pixi run pull` 再 `pixi run recreate`。
 
 **Inkling 在 12 GiB 卡上 32K 就 CUDA OOM**：引擎要 ≥ 0.1.66 才会把装不下的冷专家放到内存/SSD。
 0.2.19 镜像自带的是 0.1.65，它会把 3072 个专家全塞进显存（日志里 `experts 8.60 GB` 一个不少），
-12 GiB 必然爆。用 0.2.21 及以上镜像（内置 0.1.67）即可，日志会显示
-`Engine for Inkling-2-Mini` 为 0.1.67 且专家数少于全量；不需要手动 `strata update`。
+12 GiB 必然爆。用 0.2.21 及以上镜像（0.2.21 内置 0.1.67，0.2.27 为 0.1.73）即可，日志会显示
+`Engine for Inkling-2-Mini` 为对应版本（≥ 0.1.66）且专家数少于全量；不需要手动 `strata update`。
 
 **空闲卸载后第一次请求 503，容器内 `nvidia-smi` 报 `Failed to initialize NVML: Unknown Error`**（SIL-1041）：
 长跑的 `qwen-strata` 容器会失去 NVIDIA 设备 cgroup 访问 —— `open('/dev/nvidiactl')` 返回 `EPERM`，
