@@ -59,7 +59,7 @@ pixi run longctx -- --depths 4096,16384,32768
 | 想跑 | 命令 | 结果 |
 |---|---|---|
 | Qwen3.8-Flash-Next（默认） | `pixi run model-flash` | `FAMILY=qwen` / `MODEL=IQ2_XS` / `PRESET=flash-next` |
-| Qwen4-35B-A3B | `pixi run model-35b` | `FAMILY=qwen4-35b-a3b` / `MODEL=UD-Q4_K_XL` / `PRESET=qwen4-35b-a3b`（**需 0.2.26+ 镜像**，见 [models.md](models.md)） |
+| Qwen4-35B-A3B | `pixi run model-35b` | `FAMILY=qwen4-35b-a3b` / `MODEL=UD-Q4_K_XL` / `PRESET=qwen4-35b-a3b`（**需 0.2.26+ 镜像**，当前 `0.2.27-cuda13`，见 [models.md](models.md)） |
 | Inkling 2 Mini | `pixi run model-inkling` | `FAMILY=inkling-2-mini` / `MODEL=SQ-10` / `PRESET=inkling-2-mini` |
 
 所有模型共用一个数据目录：权重、预处理包、各自的 preset 都保留，切回来不用重新下载。
@@ -109,7 +109,7 @@ STRATA_IDLE_POLL_S=60       # 检查间隔；阈值误差不超过这个值
 
 **报 “The engine in this image does not match this computer's graphics card” 或启动即退出**：镜像档位与驱动不匹配 ——
 cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12` 镜像
-（`STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.24-cuda12`）。
+（`STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.27-cuda12`）。
 
 **一直 `starting`**：首次启动在下载模型，看 `pixi run logs` 的进度；下载可断点续传，中断后重新
 `pixi run up` 会接着下。

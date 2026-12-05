@@ -12,7 +12,7 @@
 | `STRATA_FAMILY` | `qwen` | `qwen` = Flash-Next 的 ISTA-DASLab 原版分档；`qwen4-35b-a3b` = Qwen4-35B-A3B；`inkling-2-mini` = Inkling 2 Mini；另有 `unsloth` / `coder` / `swift` 等 |
 | `STRATA_MODEL` | `IQ2_XS` | 档位名；Flash-Next 用 `Q2_0` / `IQ2_XS` / `IQ3_XXS` / `IQ3_S`，Qwen4-35B-A3B 的 Unsloth GGUF 用 `UD-Q4_K_XL` / `UD-IQ4_XS` / `UD-IQ3_XXS`、`.strata` 用 `Compact` / `Balanced` / `Ultra`，Inkling 用 `SQ-10` / `SQ-15` / `SQ-20`；留空由 Strata 按显卡自选 |
 | `STRATA_PRESET` | `flash-next` | Strata 在数据目录里保存运行参数的槽位名；每个模型各用一个，切换不会互相覆盖 |
-| `STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.24-cuda13` | cuda13 要驱动 580+；GTX 10 / P100 / V100 或驱动 575–579 用 `cuda12`。0.2.21 起镜像自带 `strata-inkling` 0.1.67（四级 MoE：显存不足时冷专家自动放内存/SSD）。**Qwen4-35B-A3B 要 0.2.26+**（`strata-q4-lite` 0.1.74），ghcr 目前只到 0.2.24，见 [models.md](models.md) |
+| `STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.27-cuda13` | cuda13 要驱动 580+；GTX 10 / P100 / V100 或驱动 575–579 用 `cuda12`。0.2.21 起镜像自带 `strata-inkling` 0.1.67（四级 MoE：显存不足时冷专家自动放内存/SSD）。**Qwen4-35B-A3B 要 0.2.26+**（`strata-q4-lite` 0.1.74），ghcr 现为 0.2.27，见 [models.md](models.md) |
 | `STRATA_CONTEXT` | `128k` | 32k / 64k / 128k / 256k，或直接写 token 数；Qwen4-35B-A3B 在 12G 卡上建议 32k（模型可到 1M），Inkling 常用 32k（可到 256k） |
 | `STRATA_KV` | `int8` | 会话 KV 格式；`q4_0` 省一半内存 |
 | `STRATA_VISION` | `off` | 图片输入；`on` 会多下约 0.9 GB 的读取器（12G 卡上跑 CPU） |
@@ -118,11 +118,11 @@ docker run -d --name qwen-strata --gpus all \
   -v /mnt/raid/llm_models:/data \
   -e FAMILY=qwen4-35b-a3b -e MODEL=UD-Q4_K_XL -e PRESET=qwen4-35b-a3b \
   -e CONTEXT=32k -e KV=int8 \
-  ghcr.io/niko1221/strata:0.2.26-cuda13
+  ghcr.io/niko1221/strata:0.2.27-cuda13
 ```
 
-> 上面的 `0.2.26-cuda13` 是 Qwen4-35B-A3B 需要的镜像，但 ghcr 目前只发布到 `0.2.24-cuda13`，
-> 现在照抄会 `manifest unknown`。先跑 Flash-Next / Inkling（用 `0.2.24-cuda13`），等 0.2.26 镜像上线再切这个家族。
+> 这个例子用的是 Qwen4 档位，需要 0.2.26+ 镜像；ghcr 上可用的是 `0.2.27-cuda13`。`0.2.24` 及更早的镜像
+> 没有 `strata-q4-lite`，Qwen4 起不来（Flash-Next / Inkling 用哪个 tag 都能跑）。
 
 Inkling 2 Mini 用 `FAMILY=inkling-2-mini MODEL=SQ-10 PRESET=inkling-2-mini`（12G 卡 32K 可用，冷专家自动落内存/SSD；需要 0.2.21+ 镜像的引擎 0.1.67）。
 

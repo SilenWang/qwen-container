@@ -9,7 +9,7 @@ OpenAI / Anthropic 兼容的本地模型服务。引擎是 [Strata](https://gith
 | 模型 | 启动参数 | 上下文 | 权重 | 内存 | 特点 |
 |---|---|---|---|---|---|
 | Qwen3.8-Flash-Next（默认） | `FAMILY=qwen` `MODEL=IQ2_XS` | 128K（可到 256K） | 66–84 GB，首启自动下载 | `IQ2_XS` 约 46 GiB，建议 64 GiB | 更大更强，MoE 512 专家/层 |
-| Qwen4-35B-A3B | `FAMILY=qwen4-35b-a3b` `MODEL=UD-Q4_K_XL` | 32K（12G 卡；模型可到 1M） | 下载约 37 GB（另需约 27 GB 本地准备），首启自动下载 | 64 GiB 推荐（12G 卡专家落内存/SSD） | 更小更快，40 层 / 256 专家 top-8，每 token 激活约 3B；需 Strata 0.2.26+ 镜像 |
+| Qwen4-35B-A3B | `FAMILY=qwen4-35b-a3b` `MODEL=UD-Q4_K_XL` | 32K（12G 卡；模型可到 1M） | 下载约 37 GB（另需约 27 GB 本地准备），首启自动下载 | 64 GiB 推荐（12G 卡专家落内存/SSD） | 更小更快，40 层 / 256 专家 top-8，每 token 激活约 3B；需 Strata 0.2.26+ 镜像（当前 `0.2.27-cuda13`） |
 | Inkling 2 Mini | `FAMILY=inkling-2-mini` `MODEL=SQ-10` | 32K（可到 256K，最长 1M） | 10.5 GB，首启自动下载 | 16 GiB 起 | 26.4B / 3.4B 激活，12G 卡 32K 可用（冷专家自动放内存/SSD） |
 
 地址统一是 `http://127.0.0.1:8080/v1`，**必须带 API key**（首启自动生成，`pixi run key` 查看）。
@@ -41,7 +41,7 @@ compose 已给 `strata` / `gpu-watch` 显式声明三个 NVIDIA 设备（legacy 
 
 ```bash
 pixi run model-inkling    # 切到 Inkling 2 Mini（12G 卡推荐：SQ-10，32K 可用）
-pixi run model-35b        # 切到 Qwen4-35B-A3B（需 0.2.26+ 镜像）
+pixi run model-35b        # 切到 Qwen4-35B-A3B（0.2.27 镜像已带 strata-q4-lite）
 pixi run model-flash      # 切回 Qwen3.8-Flash-Next（默认）
 ```
 
@@ -65,6 +65,9 @@ pixi run up
 ```
 
 旧版的 `models/`、`cache/` 不再使用；模型、预处理包和 preset 都在 `strata-data/` 下。
+
+`.env` 是从旧版本复制来的话，检查镜像名：旧仓库 `ghcr.io/niko1221/il` 已下线（拉取会 404 / denied），
+现在统一是 `ghcr.io/niko1221/strata`；本仓库默认 `0.2.27-cuda13`。改 `STRATA_IMAGE` 后 `pixi run recreate`。
 
 ## 项目里有什么
 

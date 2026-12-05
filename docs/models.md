@@ -79,26 +79,26 @@ Strata **0.2.26** 发布）：`.strata` 三档和 Unsloth GGUF 都走它。`MODE
 `STRATA_FAMILY` 必须写成 `qwen4-35b-a3b`。长上下文靠 int8 KV（10 个 full-attention 层的 K/V，
 30 个 GDN 层只保留固定状态），另有 PLE n-gram 表、MTP 草稿层和可选的视觉塔（`mmproj`，约 0.9 GB）。
 
-### 镜像要求：等 0.2.26
+### 镜像要求：0.2.26+
 
-**当前 ghcr 上只发布到 `0.2.24-cuda13`（引擎 `0.1.72`），还没有 `strata-q4-lite`，所以这个档位暂时跑不起来。**
-本仓库的脚本、preflight、文档已经按新家族就绪；0.2.26 镜像一上 ghcr，把 `.env` 改成：
-
-```bash
-STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.26-cuda13
-```
-
-再 `pixi run model-35b` 即可。核对镜像里的引擎版本：
+`strata-q4-lite` 0.1.74 第一次随 Strata **0.2.26** 发布；ghcr 上直接可拉的是 **0.2.27**
+（`0.2.25` / `0.2.26` 没有推镜像）。`0.2.24` 及更早的镜像里没有这个引擎，切过去会起不来。
 
 ```bash
-docker image inspect ghcr.io/niko1221/strata:0.2.26-cuda13 \
-  --format '{{index .Config.Labels "com.strata.engine"}}'   # 期望 0.1.74
+grep '^STRATA_IMAGE=' .env     # 应为 ghcr.io/niko1221/strata:0.2.27-cuda13
+pixi run model-35b
 ```
 
-`pixi run model-35b` 发现镜像低于 0.2.26 时会直接拒绝（exit 2）：`.env` 不改、容器不重建，
-正在跑的服务不受影响。改好 `STRATA_IMAGE` 再执行同一条命令即可。
+核对镜像里确实带了 q4-lite（**注意**：label `com.strata.engine` 报的是主引擎 `0.1.73`，不是 q4-lite，别拿它判断）：
 
-> 0.2.26 是上游 app / Terminal / 引擎的版本号；Docker 镜像 tag 由发布流水线单独推，两者可能不同步。
+```bash
+docker run --rm --entrypoint sh ghcr.io/niko1221/strata:0.2.27-cuda13 \
+  -c 'ls $STRATA_COMPONENTS_DIR/shapes/*/engine'   # 期望看到 strata-q4-lite-0.1.74… 目录
+```
+
+`pixi run model-35b` 在镜像低于 0.2.26、或读不出版本号（`latest-cuda13` / 不带 tag）时会直接拒绝（exit 2）：
+`.env` 不改、容器不重建，正在跑的服务不受影响。改好 `STRATA_IMAGE` 再执行同一条命令即可。
+
 > 12G 卡上 32K 上下文是保守值；显存和内存都够时可以调大 `STRATA_CONTEXT`，但 12G 卡 + 32K 更稳。
 
 ## Inkling 2 Mini（Thinking Machines Lab）
