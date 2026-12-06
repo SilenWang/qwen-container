@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""compose 回归：`strata` 与 `gpu-watch` 必须同时保留 `gpus: all` 与三个显式 NVIDIA 设备。
+"""compose 回归：`strata` 必须保留 `gpus: all` 与三个显式 NVIDIA 设备。
 
 背景（SIL-1041）：NVIDIA legacy hook 只把设备写进容器创建时的过滤规则，不写进 systemd
 的 `50-DeviceAllow.conf`；宿主 `daemon-reload` 会按自己的清单重建过滤规则，NVIDIA 的
 `195/507` 不在清单里，长跑容器就此失去 GPU。显式 `devices` 能让它们进入 `DeviceAllow`。
+
+`gpu-watch` 旁证容器已移除（SIL-1111）：它是 per-cgroup 探测，证明不了主容器没掉设备，
+首启下载期还会把 `api=down` 误报成故障并建议重启。设备失权改由 `healthcheck.py` 在
+`strata` 容器内逐节点（nvidiactl / nvidia0 / nvidia-uvm）判定。
 
 两层校验：
 
@@ -28,7 +32,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 COMPOSE = os.path.join(ROOT, "docker-compose.yml")
-SERVICES = ("strata", "gpu-watch")
+SERVICES = ("strata",)
 EXPECTED_DEVICES = ("/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia-uvm")
 SERVICE_RE = re.compile(r"^  ([A-Za-z0-9_.-]+):\s*$")
 
@@ -74,6 +78,12 @@ class ComposeTextTest(unittest.TestCase):
         block = self.blocks["idle-unload"]
         self.assertNotIn("gpus:", block)
         self.assertNotIn("devices:", block)
+
+    def test_strata_passes_gpu_device_env_through(self) -> None:
+        # 文档让用户用 STRATA_GPU_DEVICE 覆盖探测节点；compose 不透传时这个开关是假的。
+        block = self.blocks["strata"]
+        self.assertIn("STRATA_GPU_DEVICE:", block,
+                      "strata 未透传 STRATA_GPU_DEVICE，healthcheck 的覆盖开关会静默失效")
 
 
 class ComposeRenderTest(unittest.TestCase):

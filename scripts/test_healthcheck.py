@@ -97,6 +97,25 @@ class HealthcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("gpu=missing", result.stdout)
 
+    def test_partial_device_allow_is_unhealthy(self) -> None:
+        # `50-DeviceAllow.conf` 部分生效（有 nvidiactl 缺 uvm）时引擎重载会失败：
+        # 只探 nvidiactl 会漏判，必须逐个节点检查。
+        missing = os.path.join(tempfile.gettempdir(), "no-such-nvidia-uvm")
+        result = self.run_cli(device=f"{self.device},{missing}")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("gpu=missing(", result.stdout)
+        self.assertIn("no-such-nvidia-uvm", result.stdout)
+
+    def test_all_devices_present_is_healthy(self) -> None:
+        fd, second = tempfile.mkstemp(prefix="fake-nvidia-uvm-")
+        os.close(fd)
+        try:
+            result = self.run_cli(device=f"{self.device},{second}")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("gpu=ok", result.stdout)
+        finally:
+            os.unlink(second)
+
     def test_api_down_is_unhealthy(self) -> None:
         self.server.shutdown()
         self.server.server_close()
@@ -140,6 +159,36 @@ class EvaluateTest(unittest.TestCase):
         finally:
             os.unlink(path)
         self.assertEqual(healthcheck.gpu_state("/definitely/not/here"), "missing")
+
+    def test_probe_gpu_reports_the_failing_node(self) -> None:
+        fd, path = tempfile.mkstemp()
+        os.close(fd)
+        try:
+            self.assertEqual(healthcheck.probe_gpu([path]), "ok")
+            detail = healthcheck.probe_gpu([path, "/definitely/not/here"])
+            self.assertTrue(detail.startswith("missing("), detail)
+            self.assertIn("/definitely/not/here", detail)
+        finally:
+            os.unlink(path)
+
+    def test_device_list_ignores_blanks(self) -> None:
+        self.assertEqual(healthcheck._device_list("/a, ,/b,"), ["/a", "/b"])
+
+    def test_empty_device_list_falls_back_to_defaults(self) -> None:
+        # 空值（.env 里写 `STRATA_GPU_DEVICE=`）不能变成「一个设备都不查」→ healthy。
+        expected = ["/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia-uvm"]
+        self.assertEqual(healthcheck._device_list(""), expected)
+        self.assertEqual(healthcheck._device_list(" , "), expected)
+        self.assertEqual(healthcheck._device_list("   "), expected)
+        self.assertTrue(healthcheck._device_list(""))
+
+    def test_probe_gpu_fails_closed_on_empty_list(self) -> None:
+        # 空列表自身必须判失败，不能靠“没进循环”就当 healthy
+        self.assertNotEqual(healthcheck.probe_gpu([]), "ok")
+        self.assertIn("no-device-configured", healthcheck.probe_gpu([]))
+        self.assertNotEqual(
+            healthcheck.evaluate("ok", healthcheck.probe_gpu([]), False)[0], 0
+        )
 
 
 if __name__ == "__main__":

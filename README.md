@@ -29,10 +29,11 @@ pixi run smoke            # 健康检查 + 模型列表 + 一次补全
 
 默认 30 分钟没有新请求，`idle-unload` 辅助容器会把模型卸载，释放显存和内存；下一次请求自动加载。
 阈值在 `.env` 的 `STRATA_IDLE_UNLOAD_S`（秒，0 = 关闭），日志用 `pixi run idle-logs` 查看。
-`gpu-watch` 每分钟记录一次 GPU 可访问性（`pixi run gpu-logs`）；长跑后容器失去 GPU 设备访问
-（`EPERM` / `NVML Unknown Error`）时，先用 `pixi run gpu-snapshot` 留档主容器 cgroup / eBPF 证据，
+`strata` 的健康检查每 30s 判定一次 API 与三个 GPU 设备节点（`nvidiactl` / `nvidia0` /
+`nvidia-uvm`），历史用 `pixi run gpu-logs` 查看；长跑后容器失去 GPU 设备访问（`EPERM` /
+`NVML Unknown Error`）时，先用 `pixi run gpu-snapshot` 留档主容器 cgroup / eBPF 证据，
 再用 `pixi run gpu-recover` 恢复，详见 [docs/operations.md](docs/operations.md)。
-compose 已给 `strata` / `gpu-watch` 显式声明三个 NVIDIA 设备（legacy hook +
+compose 已给 `strata` 显式声明三个 NVIDIA 设备（legacy hook +
 `systemctl daemon-reload` 丢设备的官方 workaround）。
 
 ## 切换模型

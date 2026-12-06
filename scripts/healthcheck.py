@@ -30,7 +30,9 @@ import urllib.error
 import urllib.request
 
 DEFAULT_URL = "http://127.0.0.1:8080"
-DEFAULT_GPU_DEVICE = "/dev/nvidiactl"
+# 三个节点都要能开：`50-DeviceAllow.conf` 部分生效（有 195 缺 507）时引擎重载会失败，
+# 只探 nvidiactl 会漏掉这种形态。见 docs/operations.md「设备节点路径」。
+DEFAULT_GPU_DEVICES = "/dev/nvidiactl,/dev/nvidia0,/dev/nvidia-uvm"
 DEFAULT_KEY_FILE = "/data/state/api-key"
 
 
@@ -50,7 +52,7 @@ def _api_key(path: str) -> str:
         return ""
 
 
-def gpu_state(device: str = DEFAULT_GPU_DEVICE) -> str:
+def gpu_state(device: str) -> str:
     """`ok` / `eperm` / `missing` / `error:<errno>`；只打开设备，不建 CUDA 上下文。"""
     try:
         fd = os.open(device, os.O_RDONLY)
@@ -63,6 +65,24 @@ def gpu_state(device: str = DEFAULT_GPU_DEVICE) -> str:
     else:
         os.close(fd)
         return "ok"
+
+
+def probe_gpu(devices: list[str]) -> str:
+    """逐个打开设备：全通返回 `ok`，否则返回第一个不通的 `<状态>(<节点>)`。"""
+    if not devices:
+        # 空列表绝不能算通过：那会让「一个设备都没查」变成 healthy。
+        return "missing(no-device-configured)"
+    for dev in devices:
+        state = gpu_state(dev)
+        if state != "ok":
+            return f"{state}({dev})"
+    return "ok"
+
+
+def _device_list(raw: str) -> list[str]:
+    """逗号分隔的设备清单；空串 / 全是空白时回落默认三节点，避免 fail-open。"""
+    devices = [d.strip() for d in raw.split(",") if d.strip()]
+    return devices or [d.strip() for d in DEFAULT_GPU_DEVICES.split(",") if d.strip()]
 
 
 def api_state(base_url: str, key_file: str = DEFAULT_KEY_FILE, timeout: float = 2.0) -> tuple[str, bool | None]:
@@ -112,13 +132,14 @@ def evaluate(api: str, gpu: str, loaded: bool | None) -> tuple[int, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Strata 容器健康检查")
     parser.add_argument("--url", default=os.environ.get("STRATA_URL", DEFAULT_URL))
-    parser.add_argument("--gpu-device", default=os.environ.get("STRATA_GPU_DEVICE", DEFAULT_GPU_DEVICE))
+    parser.add_argument("--gpu-device", default=os.environ.get("STRATA_GPU_DEVICE", DEFAULT_GPU_DEVICES),
+                        help="逗号分隔的设备节点；全部可打开才算健康")
     parser.add_argument("--key-file", default=os.environ.get("STRATA_KEY_FILE", DEFAULT_KEY_FILE))
     parser.add_argument("--timeout", type=float, default=2.0)
     args = parser.parse_args(argv)
 
     api, loaded = api_state(args.url, args.key_file, args.timeout)
-    gpu = gpu_state(args.gpu_device)
+    gpu = probe_gpu(_device_list(args.gpu_device))
     code, line = evaluate(api, gpu, loaded)
     print(line, flush=True)
     return code
