@@ -34,9 +34,9 @@ pixi run key           # 打印 API key（要等容器 healthy 之后才有）
 pixi run smoke         # 冒烟：健康检查 + 模型列表 + 一次补全 + 吞吐
 pixi run longctx       # 长上下文召回实测（needle）
 pixi run idle-logs     # 空闲释放看门狗日志
-pixi run gpu-logs      # GPU 可访问性探针日志（首次失权 / 恢复时间）
+pixi run gpu-logs      # GPU / API 健康探测历史（healthcheck 每 30s，Docker 保留最近 5 条）
 pixi run gpu-recover   # GPU 设备失权后的人工恢复（restart strata；先保存现场）
-pixi run test          # 单元测试：空闲释放 / 健康检查 / GPU 探针
+pixi run test          # 单元测试：空闲释放 / 健康检查（含三节点 GPU 探测）
 pixi run recreate      # 改了 .env 后按新配置重建容器
 pixi run restart       # 重启（不重读 .env）
 pixi run stop          # 停止（卸载模型，释放显存与内存）
@@ -156,7 +156,7 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 不在清单里 → 长跑容器突然 `EPERM`。NVIDIA troubleshooting 有同条目；`--gpus all` 本身
 不写 `DeviceAllow`，显式 `--device` 才会。
 
-**仓库内 workaround**：`strata` 与 `gpu-watch` 都保留 `gpus: all`（负责注入驱动库），并显式
+**仓库内 workaround**：`strata` 保留 `gpus: all`（负责注入驱动库），并显式
 声明 `/dev/nvidiactl`、`/dev/nvidia0`、`/dev/nvidia-uvm`，让它们进入 `DeviceAllow`；
 不使用未验证的 `/dev/nvidia-uvm-tools`。
 
@@ -165,7 +165,7 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 当前只覆盖 `nvidia0`（**单卡**）；上多卡或 MIG 时要同步增加 `/dev/nvidia1…` 或 MIG 节点
 ——漏列会让容器起不来（fail fast），或 reload 后其余卡掉。
 彻底方案（切 CDI 或升级 Toolkit）另行评估。**应用本改动会重建 `strata` 并截断
-`/data/state/strata/launch/*.engine.log`，先按上面步骤留档。**
+`/data/state/strata/launch/*.engine.log`，重建前先留档。**
 
 **部署后验收**（`docker compose up -d` 之后）：
 
@@ -173,7 +173,7 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 CID=$(docker inspect -f '{{.Id}}' qwen-strata)
 sudo grep -E '195|507' "/run/systemd/transient/docker-$CID.scope.d/50-DeviceAllow.conf"
 systemctl show "docker-$CID.scope" -p DevicePolicy -p DeviceAllow
-docker ps --filter name=qwen-          # qwen-strata / qwen-gpu-watch 都 healthy
+docker ps --filter name=qwen-          # qwen-strata healthy
 pixi run smoke                         # 模型能加载并回答
 ```
 
@@ -181,11 +181,10 @@ pixi run smoke                         # 模型能加载并回答
 真正的验收是**下一次真实 `systemctl daemon-reload` 之后 `gpu=ok` 仍为 ok**；不要在忙碌的
 生产机上主动 reload 去验证。
 
-**告警可达性（尚未实现）**：`gpu-watch` 的 `ALERT` 只写
-`${STRATA_DATA_DIR}/state/gpu-watch.log` 和容器 stdout（`pixi run gpu-logs`），Docker 不会
-通知任何人；healthcheck 的 `unhealthy` 也只是状态信号（`restart: unless-stopped` 不会因此
-重启）。要做到「一分钟内有人知道」，还需要宿主侧一个薄的出口（cron / systemd timer 读日志
-发到现有通知渠道），列为后续增强。
+**告警可达性（尚未实现）**：`healthcheck` 的 `unhealthy` 只是一个状态信号
+（`restart: unless-stopped` 不会因此重启），`gpu-logs` 也只回看最近 5 条探测。要做到
+「一分钟内有人知道」，还需要宿主侧一个薄的出口（cron / systemd timer 读
+`docker inspect .State.Health` 发到现有通知渠道），列为后续增强。
 
 先取证（只读），再重启 —— 下一次 launch 会覆盖 `/data/state/strata/launch/*.engine.log`：
 
@@ -201,22 +200,15 @@ sudo dmesg -T | grep -i -E 'NVRM|Xid|fallen off|oom'
 
 > **部署注意**：healthcheck 是容器配置项，合并本次改动后第一次 `docker compose up -d`
 > 会**重建** `qwen-strata`；重建时的 launch 会截断 `/data/state/strata/launch/*.engine.log`。
-> 根因未定位期间，重建前先留档现有现场：`pixi run gpu-logs`、`docker compose logs strata`
-> 以及当前 engine log，再执行重建。
->
-> 注意：`docker compose up -d gpu-watch` 也会**连带重建** `strata`（`depends_on` 把它带进来），
-> 同样会截断 engine log。只想重建探针请用 `docker compose up -d --no-deps gpu-watch`。
+> 重建前先留档现有现场：`docker inspect qwen-strata --format '{{json .State.Health}}'`、
+> `docker compose logs strata` 以及当前 engine log。不要用 `recreate` 做恢复。
 
-监控：`pixi run gpu-logs` 看 `qwen-gpu-watch` 每分钟的探测（只读，不建 CUDA 上下文）：
-`gpu=ok` / `gpu=eperm(/dev/nvidiactl)`、`api=ok/down`、`loaded=...`；首次失权记 `event=FIRST-FAIL`，
-恢复记 `event=RECOVERED down_for_s=...`，持续失权每 30 分钟告警一次（最多 3 次）。持久日志在
-`${STRATA_DATA_DIR}/state/gpu-watch.log`。
+监控：`pixi run gpu-logs` 读 `qwen-strata` 的 healthcheck 历史，判定逻辑在
+`scripts/healthcheck.py`：`/health` 可达 **且** `/dev/nvidiactl`、`/dev/nvidia0`、
+`/dev/nvidia-uvm` 都能打开才算 healthy，输出形如 `api=ok gpu=ok loaded=false`；
+某个节点打不开时写 `gpu=eperm(/dev/nvidia-uvm)`。Docker 只保留最近 5 条（约 2.5 分钟）。
 
-**设备失权快照（DEVICE-FIRST-FAIL）**：`gpu-watch` 只在**第一次设备失权**时写
-`${STRATA_DATA_DIR}/state/gpu-watch-device-first-fail-<时间>.txt`（API 抖动、服务重启期间的短暂
-不可达不会占掉这个快照槽位），记录本容器的 `/proc/self/cgroup`、三个设备的 inode / rdev /
-`open` errno，以及 `bpftool` 是否可用。主容器的 PID/cgroup 在另一个 namespace，这条缺口会明确
-写成 `SKIP`。主容器侧的证据在**宿主机**上跑：
+**设备失权取证**：主容器侧的 cgroup / eBPF / DeviceRequests 证据在**宿主机**上跑：
 
 ```bash
 pixi run gpu-snapshot        # 写到 output/gpu-snapshot-<时间>.txt
@@ -230,9 +222,10 @@ pixi run gpu-snapshot        # 写到 output/gpu-snapshot-<时间>.txt
 近 24h die/oom/kill/destroy/restart、宿主 `nvidia-smi` 与 dmesg；工具缺失或无权限时写
 `SKIP` / `NO-PERM`。不需要 privileged，也不需要把 docker socket 挂进容器。
 
-健康检查语义：`scripts/healthcheck.py` 用 `/health` 可达 + GPU 设备可打开判定；`loaded=false`
-（空闲卸载）是 **healthy**，GPU 打不开才是 **unhealthy**。镜像自带的那条用 `/v1/models` 是否非空，
-会把正常卸载误判成 unhealthy。
+健康检查语义：`scripts/healthcheck.py` 用 `/health` 可达 + **三个** GPU 设备节点均可打开判定
+（`nvidiactl` / `nvidia0` / `nvidia-uvm`，靠 `STRATA_GPU_DEVICE` 或 `--gpu-device` 覆盖，
+逗号分隔）；`loaded=false`（空闲卸载）是 **healthy**，任一节点打不开才是 **unhealthy**。
+镜像自带的那条用 `/v1/models` 是否非空，会把正常卸载误判成 unhealthy。
 
 **整机卡住 / 内存被吃满**：Strata 要往内存里装几十 GB，首次加载 1–3 分钟机器很卡属正常；
 长期不够就换小档（Flash-Next 用 `Q2_0` / `coder`，Qwen4-35B-A3B 用 `UD-IQ4_XS` / `UD-IQ3_XXS`）或在 `.env` 设
