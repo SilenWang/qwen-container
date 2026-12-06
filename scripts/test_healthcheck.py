@@ -174,6 +174,22 @@ class EvaluateTest(unittest.TestCase):
     def test_device_list_ignores_blanks(self) -> None:
         self.assertEqual(healthcheck._device_list("/a, ,/b,"), ["/a", "/b"])
 
+    def test_empty_device_list_falls_back_to_defaults(self) -> None:
+        # 空值（.env 里写 `STRATA_GPU_DEVICE=`）不能变成「一个设备都不查」→ healthy。
+        expected = ["/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia-uvm"]
+        self.assertEqual(healthcheck._device_list(""), expected)
+        self.assertEqual(healthcheck._device_list(" , "), expected)
+        self.assertEqual(healthcheck._device_list("   "), expected)
+        self.assertTrue(healthcheck._device_list(""))
+
+    def test_probe_gpu_fails_closed_on_empty_list(self) -> None:
+        # 空列表自身必须判失败，不能靠“没进循环”就当 healthy
+        self.assertNotEqual(healthcheck.probe_gpu([]), "ok")
+        self.assertIn("no-device-configured", healthcheck.probe_gpu([]))
+        self.assertNotEqual(
+            healthcheck.evaluate("ok", healthcheck.probe_gpu([]), False)[0], 0
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

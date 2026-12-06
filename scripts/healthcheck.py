@@ -33,7 +33,6 @@ DEFAULT_URL = "http://127.0.0.1:8080"
 # 三个节点都要能开：`50-DeviceAllow.conf` 部分生效（有 195 缺 507）时引擎重载会失败，
 # 只探 nvidiactl 会漏掉这种形态。见 docs/operations.md「设备节点路径」。
 DEFAULT_GPU_DEVICES = "/dev/nvidiactl,/dev/nvidia0,/dev/nvidia-uvm"
-DEFAULT_GPU_DEVICE = "/dev/nvidiactl"       # 单设备判定用；保留兼容
 DEFAULT_KEY_FILE = "/data/state/api-key"
 
 
@@ -53,7 +52,7 @@ def _api_key(path: str) -> str:
         return ""
 
 
-def gpu_state(device: str = DEFAULT_GPU_DEVICE) -> str:
+def gpu_state(device: str) -> str:
     """`ok` / `eperm` / `missing` / `error:<errno>`；只打开设备，不建 CUDA 上下文。"""
     try:
         fd = os.open(device, os.O_RDONLY)
@@ -70,6 +69,9 @@ def gpu_state(device: str = DEFAULT_GPU_DEVICE) -> str:
 
 def probe_gpu(devices: list[str]) -> str:
     """逐个打开设备：全通返回 `ok`，否则返回第一个不通的 `<状态>(<节点>)`。"""
+    if not devices:
+        # 空列表绝不能算通过：那会让「一个设备都没查」变成 healthy。
+        return "missing(no-device-configured)"
     for dev in devices:
         state = gpu_state(dev)
         if state != "ok":
@@ -78,7 +80,9 @@ def probe_gpu(devices: list[str]) -> str:
 
 
 def _device_list(raw: str) -> list[str]:
-    return [d.strip() for d in raw.split(",") if d.strip()]
+    """逗号分隔的设备清单；空串 / 全是空白时回落默认三节点，避免 fail-open。"""
+    devices = [d.strip() for d in raw.split(",") if d.strip()]
+    return devices or [d.strip() for d in DEFAULT_GPU_DEVICES.split(",") if d.strip()]
 
 
 def api_state(base_url: str, key_file: str = DEFAULT_KEY_FILE, timeout: float = 2.0) -> tuple[str, bool | None]:

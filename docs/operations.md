@@ -197,11 +197,13 @@ sudo dmesg -T | grep -i -E 'NVRM|Xid|fallen off|oom'
 ```
 
 恢复：`pixi run gpu-recover`（= `docker compose restart strata`）。不要用 `recreate`，它会覆盖引擎日志。
+（`restart` 是恢复手段；`recreate` 只用于改配置，且会截断 engine log，取证阶段不要用。）
 
 > **部署注意**：healthcheck 是容器配置项，合并本次改动后第一次 `docker compose up -d`
 > 会**重建** `qwen-strata`；重建时的 launch 会截断 `/data/state/strata/launch/*.engine.log`。
 > 重建前先留档现有现场：`docker inspect qwen-strata --format '{{json .State.Health}}'`、
-> `docker compose logs strata` 以及当前 engine log。不要用 `recreate` 做恢复。
+> `docker compose logs strata` 以及当前 engine log。恢复用 `pixi run gpu-recover`
+> （`restart`），别用 `recreate`——它会让引擎重新 launch 并截断日志。
 
 监控：`pixi run gpu-logs` 读 `qwen-strata` 的 healthcheck 历史，判定逻辑在
 `scripts/healthcheck.py`：`/health` 可达 **且** `/dev/nvidiactl`、`/dev/nvidia0`、

@@ -79,6 +79,12 @@ class ComposeTextTest(unittest.TestCase):
         self.assertNotIn("gpus:", block)
         self.assertNotIn("devices:", block)
 
+    def test_strata_passes_gpu_device_env_through(self) -> None:
+        # 文档让用户用 STRATA_GPU_DEVICE 覆盖探测节点；compose 不透传时这个开关是假的。
+        block = self.blocks["strata"]
+        self.assertIn("STRATA_GPU_DEVICE:", block,
+                      "strata 未透传 STRATA_GPU_DEVICE，healthcheck 的覆盖开关会静默失效")
+
 
 class ComposeRenderTest(unittest.TestCase):
     @classmethod
