@@ -61,7 +61,7 @@
 | 权重来源 | Unsloth `unsloth/Qwen4-35B-A3B-GGUF`（默认 `UD-Q4_K_XL`，两个分片 + `mmproj-BF16.gguf`）；Strata 自己的 `.strata` 三档来自 `strata-engine/Qwen4-35B-A3B-Strata` |
 | 启动参数 | `STRATA_FAMILY=qwen4-35b-a3b` + `STRATA_MODEL=UD-Q4_K_XL` |
 | 分档 | Unsloth GGUF：`UD-Q4_K_XL`（默认）/ `UD-IQ4_XS` / `UD-IQ3_XXS`；Strata `.strata`：`Compact` / `Balanced` / `Ultra` |
-| 上下文 | 默认 128K；Unsloth GGUF 最长 1M，`.strata` 三档最长 512K（0.2.26）；12G 卡建议 32K |
+| 上下文 | 默认 128K；Unsloth GGUF 最长 1M，`.strata` 三档最长 512K（0.2.26）；12G 卡 + 64 GiB 内存可直接用 128K |
 | 显存 / 内存 | `UD-Q4_K_XL` 主干整份约 22 GiB 显存；12G 卡装不下的专家落内存/SSD，内存推荐 64 GiB |
 | 磁盘 | 下载约 37 GB（两分片 24.7 + 11.5 GB，加 `mmproj` 0.9 GB）+ 首次安装的 trunk view / pack / 草稿层约 27 GB |
 
@@ -99,7 +99,9 @@ docker run --rm --entrypoint sh ghcr.io/niko1221/strata:0.2.27-cuda13 \
 `pixi run model-35b` 在镜像低于 0.2.26、或读不出版本号（`latest-cuda13` / 不带 tag）时会直接拒绝（exit 2）：
 `.env` 不改、容器不重建，正在跑的服务不受影响。改好 `STRATA_IMAGE` 再执行同一条命令即可。
 
-> 12G 卡上 32K 上下文是保守值；显存和内存都够时可以调大 `STRATA_CONTEXT`，但 12G 卡 + 32K 更稳。
+> 上下文只按 10 个 full-attention 层算 KV（其余 30 个 GDN 层是固定状态），所以 128K 也只占约 2–3 GB 内存，
+> 12G 卡 + 64 GiB 内存的默认配置足够。`pixi run model-35b` 默认写 `STRATA_CONTEXT=128k`；内存紧张时手动改
+> `32k` / `64k` 即可，prompt 预填速度约 1200 token/s（128K 满上下文首读约 1.5–2 分钟）。
 
 ## Inkling 2 Mini（Thinking Machines Lab）
 

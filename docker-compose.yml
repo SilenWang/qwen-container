@@ -83,7 +83,7 @@ services:
       MODEL: ${STRATA_MODEL:-IQ2_XS}
       PRESET: ${STRATA_PRESET:-flash-next}
       # 上下文：32k / 64k / 128k / 256k，或直接写 token 数
-      # 128k 是 Flash-Next 的实测值；Qwen4-35B-A3B 在 12G 卡上建议 32k（模型本身可到 1M）
+      # 128k 是 Flash-Next 的实测值；Qwen4-35B-A3B 默认 128k（KV 只在 10 个 full-attention 层，约 2–3 GB 内存；模型本身可到 1M），内存紧张再改 32k
       # Inkling 2 Mini 默认 32k（可到 256k，最长 1M）
       CONTEXT: ${STRATA_CONTEXT:-128k}
       # 已经下好的 GGUF 分片目录（容器内路径，通常 /models）；留空 = 让 Strata 自己下载

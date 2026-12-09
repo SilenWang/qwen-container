@@ -28,9 +28,9 @@ case "${1:-}" in
     FAMILY=qwen4-35b-a3b
     MODEL=UD-Q4_K_XL
     PRESET=qwen4-35b-a3b
-    CTX_HINT=32k
+    CTX_HINT=128k
     LABEL="Qwen4-35B-A3B（qwen4-35b-a3b / UD-Q4_K_XL）"
-    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；需 Strata 0.2.26+ 镜像（0.2.27 已带 strata-q4-lite）"
+    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；上下文默认 128k（KV 只在 10 个 full-attention 层，约 2–3 GB 内存），内存紧张再改 32k/64k；需 Strata 0.2.26+ 镜像（0.2.27 已带 strata-q4-lite）"
     ;;
   inkling)
     FAMILY=inkling-2-mini
@@ -94,14 +94,14 @@ is_ctx_hint() {
 template_ctx="$(grep '^STRATA_CONTEXT=' .env.example | cut -d= -f2-)"
 if ! grep -q '^STRATA_CONTEXT=.\+' .env; then
   set_env STRATA_CONTEXT "$CTX_HINT"
-  echo "上下文未设置，按 $MODEL 的常用值写入 STRATA_CONTEXT=$CTX_HINT（显存紧张可调小）"
+  echo "上下文未设置，按 $MODEL 的常用值写入 STRATA_CONTEXT=$CTX_HINT（内存紧张可调小）"
 else
   cur_ctx="$(grep '^STRATA_CONTEXT=' .env | cut -d= -f2-)"
   if { [ "$cur_ctx" = "$template_ctx" ] || is_ctx_hint "$cur_ctx"; } && [ "$cur_ctx" != "$CTX_HINT" ]; then
     set_env STRATA_CONTEXT "$CTX_HINT"
-    echo "上下文还是默认值或别的档位常用值 $cur_ctx，按 $MODEL 改写为 STRATA_CONTEXT=$CTX_HINT（显存够可以调回去）"
+    echo "上下文还是默认值或别的档位常用值 $cur_ctx，按 $MODEL 改写为 STRATA_CONTEXT=$CTX_HINT（内存紧张可调小）"
   elif [ "$cur_ctx" != "$CTX_HINT" ]; then
-    echo "注意：当前 STRATA_CONTEXT=$cur_ctx，$MODEL 的常用值是 $CTX_HINT（显存不够会 OOM，够用就可以保留）"
+    echo "注意：当前 STRATA_CONTEXT=$cur_ctx，$MODEL 的常用值是 $CTX_HINT（内存不够会 OOM，够用就可以保留）"
   fi
 fi
 
