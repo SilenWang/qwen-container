@@ -88,6 +88,10 @@ set_env STRATA_PRESET "$PRESET"
 
 # 上下文只在没设置时给默认值；仍是模板默认值或别的档位常用值时按模型改写，避免大上下文在 12G 卡上直接 OOM
 is_ctx_hint() {
+  # 35B 的 32k 是文档给出的省内存档：用户手动设了就保留，别当「别的档位常用值」改回去
+  if [ "$FAMILY" = "qwen4-35b-a3b" ] && [ "$1" = "32k" ]; then
+    return 1
+  fi
   case " $ALL_CTX_HINTS " in *" $1 "*) return 0 ;; esac
   return 1
 }
@@ -101,7 +105,7 @@ else
     set_env STRATA_CONTEXT "$CTX_HINT"
     echo "上下文还是默认值或别的档位常用值 $cur_ctx，按 $MODEL 改写为 STRATA_CONTEXT=$CTX_HINT（内存紧张可调小）"
   elif [ "$cur_ctx" != "$CTX_HINT" ]; then
-    echo "注意：当前 STRATA_CONTEXT=$cur_ctx，$MODEL 的常用值是 $CTX_HINT（内存不够会 OOM，够用就可以保留）"
+    echo "注意：当前 STRATA_CONTEXT=$cur_ctx，$MODEL 的常用值是 $CTX_HINT；保留当前值不动（内存紧张就用小档）"
   fi
 fi
 
