@@ -13,7 +13,7 @@
 | `STRATA_MODEL` | `IQ2_XS` | 档位名；Flash-Next 用 `Q2_0` / `IQ2_XS` / `IQ3_XXS` / `IQ3_S`，Qwen4-35B-A3B 的 Unsloth GGUF 用 `UD-Q4_K_XL` / `UD-IQ4_XS` / `UD-IQ3_XXS`、`.strata` 用 `Compact` / `Balanced` / `Ultra`，Inkling 用 `SQ-10` / `SQ-15` / `SQ-20`；留空由 Strata 按显卡自选 |
 | `STRATA_PRESET` | `flash-next` | Strata 在数据目录里保存运行参数的槽位名；每个模型各用一个，切换不会互相覆盖 |
 | `STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.27-cuda13` | cuda13 要驱动 580+；GTX 10 / P100 / V100 或驱动 575–579 用 `cuda12`。0.2.21 起镜像自带 `strata-inkling`（0.2.27 里是 0.1.73；四级 MoE：显存不足时冷专家自动放内存/SSD）。**Qwen4-35B-A3B 要 0.2.26+**（`strata-q4-lite` 0.1.74），ghcr 现为 0.2.27，见 [models.md](models.md) |
-| `STRATA_CONTEXT` | `128k` | 32k / 64k / 128k / 256k，或直接写 token 数；Qwen4-35B-A3B 在 12G 卡上建议 32k（模型可到 1M），Inkling 常用 32k（可到 256k） |
+| `STRATA_CONTEXT` | `128k` | 32k / 64k / 128k / 256k，或直接写 token 数；Qwen4-35B-A3B 默认 128k（模型可到 1M；内存紧张改 64k / 32k，脚本会保留你设的值），Inkling 常用 32k（可到 256k） |
 | `STRATA_KV` | `int8` | 会话 KV 格式；`q4_0` 省一半内存 |
 | `STRATA_VISION` | `off` | 图片输入；`on` 会多下约 0.9 GB 的读取器（12G 卡上跑 CPU） |
 | `STRATA_TUNE` | `skip` | `quick` 首启做一次硬件校准（5–20 分钟，只做一次） |
@@ -117,7 +117,7 @@ docker run -d --name qwen-strata --gpus all \
   --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120 \
   -v /mnt/raid/llm_models:/data \
   -e FAMILY=qwen4-35b-a3b -e MODEL=UD-Q4_K_XL -e PRESET=qwen4-35b-a3b \
-  -e CONTEXT=32k -e KV=int8 \
+  -e CONTEXT=128k -e KV=int8 \
   ghcr.io/niko1221/strata:0.2.27-cuda13
 ```
 

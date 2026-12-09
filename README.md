@@ -9,7 +9,7 @@ OpenAI / Anthropic 兼容的本地模型服务。引擎是 [Strata](https://gith
 | 模型 | 启动参数 | 上下文 | 权重 | 内存 | 特点 |
 |---|---|---|---|---|---|
 | Qwen3.8-Flash-Next（默认） | `FAMILY=qwen` `MODEL=IQ2_XS` | 128K（可到 256K） | 66–84 GB，首启自动下载 | `IQ2_XS` 约 46 GiB，建议 64 GiB | 更大更强，MoE 512 专家/层 |
-| Qwen4-35B-A3B | `FAMILY=qwen4-35b-a3b` `MODEL=UD-Q4_K_XL` | 32K（12G 卡；模型可到 1M） | 下载约 37 GB（另需约 27 GB 本地准备），首启自动下载 | 64 GiB 推荐（12G 卡专家落内存/SSD） | 更小更快，40 层 / 256 专家 top-8，每 token 激活约 3B；需 Strata 0.2.26+ 镜像（当前 `0.2.27-cuda13`） |
+| Qwen4-35B-A3B | `FAMILY=qwen4-35b-a3b` `MODEL=UD-Q4_K_XL` | 128K（12G 卡 + 64 GiB 内存；模型可到 1M） | 下载约 37 GB（另需约 27 GB 本地准备），首启自动下载 | 64 GiB 推荐（12G 卡专家落内存/SSD） | 更小更快，40 层 / 256 专家 top-8，每 token 激活约 3B；需 Strata 0.2.26+ 镜像（当前 `0.2.27-cuda13`） |
 | Inkling 2 Mini | `FAMILY=inkling-2-mini` `MODEL=SQ-10` | 32K（可到 256K，最长 1M） | 10.5 GB，首启自动下载 | 16 GiB 起 | 26.4B / 3.4B 激活，12G 卡 32K 可用（冷专家自动放内存/SSD） |
 
 地址统一是 `http://127.0.0.1:8080/v1`，**必须带 API key**（首启自动生成，`pixi run key` 查看）。
