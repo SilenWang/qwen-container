@@ -143,6 +143,38 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 `chat_template_kwargs.enable_thinking=false` 关掉思考，并在正文为空时自动放大预算重试一次；
 仍为空就调大 `SMOKE_MAX_TOKENS` / `LONGCTX_MAX_TOKENS`。
 
+**带图片的请求 400：`this server was started without the vision encoder (run setup again and choose 'vision')`**：
+这句是**镜像里的 Strata 服务端**说的（`serve/server.py` 的 `Service.prepare`：请求里带图片，而这次启动
+`self.vision is None`——没有加载图片读取器）。**不是模型不支持**：Qwen4 的 Unsloth GGUF 档（`UD-Q4_K_XL` 等）
+在 0.2.27 有图片读取器（`mmproj-BF16.gguf` 0.90 GB + `strata-vision`，跑 CPU），只是本仓库默认
+`STRATA_VISION=off`，启动时没有加载它，所以客户端一发图片就 400。
+
+打开：
+
+```bash
+# .env
+STRATA_VISION=on          # off / on / gpu / cpu
+pixi run recreate         # 首次启动会多下 0.90 GB 的 mmproj-BF16.gguf，并按新配置重建容器
+pixi run ps               # 等 healthy
+curl -s http://127.0.0.1:8080/health    # 要看到 "images": true
+```
+
+影响：重建会中断服务约 20 秒；权重 / trunk view / pack 不重下，只多 0.90 GB（`mmproj-BF16.gguf`，
+sha256 `db3ccef7…a70e`）；读取器在 **CPU**（0.2.27 里 Qwen4 GGUF 的 `vision` 配置固定 `gpu: false`，`gpu`
+不会把它搬到显卡），约 1 s/张、不占显存；`/v1/models` 的 `architecture.input_modalities` 会从
+`["text"]` 变成 `["text","image"]`。
+
+开完仍是 `images: false` / 还是 400：看服务端日志有没有下面两句，它们说明**这个引擎包没有图片读取器**，
+不是配置问题：
+
+- `the picture reader program (strata-vision) is not in the engine package yet: pictures are off for now`
+  （setup 阶段；可核对 `ls $STRATA_COMPONENTS_DIR/shapes/q4_lite/engine/<版本>/strata-vision`）
+- `Qwen4-35B-A3B: this engine does not read images yet (no images=1 in its --info --kv line)`（启动阶段）
+
+逐档：Unsloth GGUF（`UD-Q4_K_XL` / `UD-IQ4_XS` / `UD-IQ3_XXS`）有读取器；`.strata` 三档
+（`Compact` / `Balanced` / `Ultra`）在 0.2.27 里还没有（`qwen4_family.STRATA_BUILD_FLAG_READY["vision"] = False`），
+换到它们并不会得到图片。**不要为了绕过 400 去改服务端校验**——400 是"这次启动没加载读取器"的正确答复。
+
 **空闲卸载后第一次请求 503 / 一直起不来（Qwen4 也一样）**：先跑 `pixi run reload-check`，它会把
 现场一次收齐。按输出分三种：
 

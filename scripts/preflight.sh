@@ -182,12 +182,22 @@ echo "== 配置与端口 =="
 echo "    镜像     = $STRATA_IMAGE"
 echo "    模型     = family=$STRATA_FAMILY model=$STRATA_MODEL preset=$STRATA_PRESET"
 echo "    上下文   = $STRATA_CONTEXT   KV = ${STRATA_KV:-int8}"
+case "$(printf '%s' "${STRATA_VISION:-off}" | tr 'A-Z' 'a-z')" in
+  off|no|false|0) echo "    图片     = off（客户端发图片会被服务端 400 拒绝）" ;;
+  *)              echo "    图片     = ${STRATA_VISION}（读取器跑 CPU，约 1 s/张，多下约 0.9 GB）" ;;
+esac
 echo "    空闲释放 = $(if [ "${STRATA_IDLE_UNLOAD_S}" = "0" ]; then printf '关闭'; else printf '%ss 无请求后卸载模型' "$STRATA_IDLE_UNLOAD_S"; fi)"
 echo "    数据目录 = $DATA_DIR"
 echo "    API key  = $(if [ -n "${STRATA_API_KEY:-}" ]; then printf '已设置（%d 字符）' "${#STRATA_API_KEY}"; else printf '未设置：首启自动生成，pixi run key 查看'; fi)"
 if [ "${#STRATA_API_KEY}" -lt 16 ] && [ -n "${STRATA_API_KEY:-}" ]; then
   warn "STRATA_API_KEY 少于 16 字符，Strata 会警告；用 openssl rand -hex 24 生成"
 fi
+case "$(printf '%s' "${STRATA_VISION:-off}" | tr 'A-Z' 'a-z')" in
+  off|no|false|0)
+    warn "图片关闭（STRATA_VISION=off）：带图片的请求会被服务端 400 拒绝（this server was started without the vision encoder）；要开：.env 设 STRATA_VISION=on 后 pixi run recreate，多下约 0.9 GB，读取器跑 CPU、不占显存" ;;
+  *)
+    ok "图片已开（VISION=${STRATA_VISION}）：Qwen4 只有 Unsloth GGUF 档有读取器（.strata 三档在 0.2.27 不支持）" ;;
+esac
 
 # 数据目录里已经下好哪些模型：有就是「启动即用、不再下载」
 found_models=0

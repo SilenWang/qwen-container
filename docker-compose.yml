@@ -92,6 +92,7 @@ services:
       # 会话 KV 格式：int8（默认）/ q4_0（省一半）/ k8v4 / fp16
       KV: ${STRATA_KV:-int8}
       # 图片输入：off / on / gpu / cpu（on 会额外下载约 0.9 GB 的图片读取器）
+      # off 时带图片的请求会被服务端 400 拒绝（started without the vision encoder），见 docs/operations.md
       VISION: ${STRATA_VISION:-off}
       # 首启是否做硬件校准：quick / thorough / skip（结果存进数据目录，只跑一次）
       TUNE: ${STRATA_TUNE:-skip}
