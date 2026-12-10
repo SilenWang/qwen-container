@@ -79,6 +79,10 @@ Strata **0.2.26** 发布）：`.strata` 三档和 Unsloth GGUF 都走它。`MODE
 `STRATA_FAMILY` 必须写成 `qwen4-35b-a3b`。长上下文靠 int8 KV（10 个 full-attention 层的 K/V，
 30 个 GDN 层只保留固定状态），另有 PLE n-gram 表、MTP 草稿层和可选的视觉塔（`mmproj`，约 0.9 GB）。
 
+- 想看图片：`.env` 设 `STRATA_VISION=on`，多下 0.90 GB（`mmproj-BF16.gguf`），读取器 `strata-vision` 跑 **CPU**
+  （12G 卡不占显存，约 1 s/张）。默认 `off` 时客户端发图片会被服务端 400 拒绝
+  （`this server was started without the vision encoder`）；`.strata` 三档在 0.2.27 不支持图片。
+
 ### 镜像要求：0.2.26+
 
 `strata-q4-lite` 0.1.74 第一次随 Strata **0.2.26** 发布；ghcr 上直接可拉的是 **0.2.27**
