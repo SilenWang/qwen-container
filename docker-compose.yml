@@ -154,6 +154,10 @@ services:
       STRATA_URL: http://strata:8080
       STRATA_IDLE_UNLOAD_S: ${STRATA_IDLE_UNLOAD_S:-1800}
       STRATA_IDLE_POLL_S: ${STRATA_IDLE_POLL_S:-60}
+      # 卸载是 Strata 结束引擎进程（最坏 20s QUIT + 5s TERM + 20s KILL = 45s）：
+      # ?wait= 让服务端先等正在跑的请求收尾，客户端超时必须更大，否则会"卸载没结束客户端先放弃"。
+      STRATA_UNLOAD_WAIT_S: ${STRATA_UNLOAD_WAIT_S:-45}
+      STRATA_UNLOAD_TIMEOUT_S: ${STRATA_UNLOAD_TIMEOUT_S:-90}
       # 留空则读数据目录里的 /data/state/api-key（主服务首启生成的那个）
       STRATA_API_KEY: ${STRATA_API_KEY:-}
       STRATA_KEY_FILE: /data/state/api-key

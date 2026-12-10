@@ -29,6 +29,8 @@ pixi run smoke            # 健康检查 + 模型列表 + 一次补全
 
 默认 30 分钟没有新请求，`idle-unload` 辅助容器会把模型卸载，释放显存和内存；下一次请求自动加载。
 阈值在 `.env` 的 `STRATA_IDLE_UNLOAD_S`（秒，0 = 关闭），日志用 `pixi run idle-logs` 查看。
+这条链路（卸载 → 下一次请求 → 重新加载）用 `pixi run reload-check` 验：只发一次请求、不重试，
+失败时一次打印 503 响应体、`/v1/models`、engine log 尾部和 GPU 设备状态。
 `strata` 的健康检查每 30s 判定一次 API 与三个 GPU 设备节点（`nvidiactl` / `nvidia0` /
 `nvidia-uvm`），历史用 `pixi run gpu-logs` 查看；长跑后容器失去 GPU 设备访问（`EPERM` /
 `NVML Unknown Error`）时，先用 `pixi run gpu-snapshot` 留档主容器 cgroup / eBPF 证据，

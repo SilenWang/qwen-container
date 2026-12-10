@@ -24,6 +24,8 @@ class State:
     status: dict = {}
     unloads: int = 0
     auth: list[str | None] = []
+    unload_paths: list[str] = []
+    unload_reply: dict = {"status": "unloaded"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -50,9 +52,10 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if length:
             self.rfile.read(length)
-        if self.path == "/unload":
+        if self.path.split("?")[0] == "/unload":
             State.unloads += 1
-            self._send(200, {"status": "unloaded"})
+            State.unload_paths.append(self.path)
+            self._send(200, State.unload_reply)
         else:
             self._send(404, {"error": "not found"})
 
@@ -62,6 +65,8 @@ class IdleUnloadTest(unittest.TestCase):
         State.status = {}
         State.unloads = 0
         State.auth = []
+        State.unload_paths = []
+        State.unload_reply = {"status": "unloaded"}
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -101,6 +106,38 @@ class IdleUnloadTest(unittest.TestCase):
         self.assertEqual(State.unloads, 1)
         self.assertIn("unloaded", result.stdout)
         self.assertEqual(State.auth[0], "Bearer test-key")
+        # 控制请求要带 ?wait=：服务端先让正在跑的请求收尾，而不是直接 409
+        self.assertTrue(State.unload_paths[0].startswith("/unload?wait="), State.unload_paths)
+        self.assertIn("wait=45", State.unload_paths[0])
+
+    def test_unload_wait_and_timeout_are_configurable(self) -> None:
+        State.status = self.loaded(2000)
+        result = self.run_once(STRATA_UNLOAD_WAIT_S="12", STRATA_UNLOAD_TIMEOUT_S="30")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("wait=12", State.unload_paths[0])
+
+    def test_timeout_must_exceed_wait(self) -> None:
+        State.status = self.loaded(2000)
+        result = self.run_once(STRATA_UNLOAD_WAIT_S="90", STRATA_UNLOAD_TIMEOUT_S="30")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("必须大于", result.stdout)
+        self.assertEqual(State.unloads, 0)
+
+    def test_not_loaded_reply_counts_as_unloaded(self) -> None:
+        # 引擎本来就退了：Strata 回 {"status": "not loaded"}，这同样是"模型不在显存里"
+        State.status = self.loaded(2000)
+        State.unload_reply = {"status": "not loaded"}
+        result = self.run_once()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unloaded", result.stdout)
+
+    def test_unknown_reply_is_an_error_not_silence(self) -> None:
+        # 200 但状态不是 unloaded / not loaded：卸载到底做没做说不清，必须报出来
+        State.status = self.loaded(2000)
+        State.unload_reply = {"status": "busy"}
+        result = self.run_once()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("不是 unloaded", result.stdout)
 
     def test_recent_request_is_kept(self) -> None:
         State.status = self.loaded(10)
