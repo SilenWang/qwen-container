@@ -32,11 +32,12 @@ pixi run logs          # 跟随日志
 pixi run ps            # 容器状态 / 健康检查
 pixi run key           # 打印 API key（要等容器 healthy 之后才有）
 pixi run smoke         # 冒烟：健康检查 + 模型列表 + 一次补全 + 吞吐
+pixi run reload-check  # 空闲卸载 → 下一次请求 → 重新加载（只做一次，失败打印现场）
 pixi run longctx       # 长上下文召回实测（needle）
 pixi run idle-logs     # 空闲释放看门狗日志
 pixi run gpu-logs      # GPU / API 健康探测历史（healthcheck 每 30s，Docker 保留最近 5 条）
 pixi run gpu-recover   # GPU 设备失权后的人工恢复（restart strata；先保存现场）
-pixi run test          # 单元测试：空闲释放 / 健康检查（含三节点 GPU 探测）
+pixi run test          # 单元测试：空闲释放 / 健康检查（含三节点 GPU 探测）/ 卸载-重载自检
 pixi run recreate      # 改了 .env 后按新配置重建容器
 pixi run restart       # 重启（不重读 .env）
 pixi run stop          # 停止（卸载模型，释放显存与内存）
@@ -74,8 +75,26 @@ Inkling 2 Mini 走魔搭（`resolve/master`）或 HuggingFace，下载源配置�
 默认开启：30 分钟没有新请求就卸载模型，把显存和内存还回去；下一次请求由 Strata 自动重新加载。
 
 实现方式是 `idle-unload` 辅助容器：它每 60 秒查一次 `/v1/status`，如果模型已加载、没有请求在跑，
-且距最后一次请求超过 `STRATA_IDLE_UNLOAD_S` 秒，就调用 Strata 的 `POST /unload`。辅助容器和主服务
-用同一个镜像，不占 GPU，只读数据目录里的 API key（或 `.env` 的 `STRATA_API_KEY`）。
+且距最后一次请求超过 `STRATA_IDLE_UNLOAD_S` 秒，就调用 Strata 的 `POST /unload?wait=45`。辅助容器和
+主服务用同一个镜像，不占 GPU，只读数据目录里的 API key（或 `.env` 的 `STRATA_API_KEY`）。
+
+卸载是一次**结束引擎进程**的操作，Strata 自己最坏要 20s（QUIT）+ 5s（TERM）+ 20s（KILL）= 45s；
+所以控制请求带 `?wait=` 先让正在跑的请求收尾，客户端超时（`STRATA_UNLOAD_TIMEOUT_S`，默认 90s）
+必须大于它。看门狗只在响应确认 `status` 是 `unloaded` / `not loaded` 时才认为卸载完成，
+其它情况按失败记日志，不去猜。
+
+**重新加载由镜像里的 Strata 负责，仓库里没有这段逻辑**：下一次请求走
+`serve/server.py` 的 `Service.ensure_loaded()` → `Engine.restart()`，用和首次启动完全相同的参数
+重启引擎。所以「卸载后第一次请求加载失败」只能是引擎第二次启动失败，用下面一条命令复现取证：
+
+```bash
+pixi run reload-check
+```
+
+它只做一次完整往返（`loaded=true` → `POST /unload` → 确认 `loaded=false` → **只发一次** chat
+→ 确认 `loaded=true`），任何一步失败都退出码 1，并打印：`/v1/status`、`/v1/models`、容器状态、
+healthcheck 历史与持久日志、最新 engine log 尾部、容器内 GPU 设备可访问性与 `nvidia-smi`。
+脚本故意不重试——重试会把「第一次为什么失败」的现场抹掉。
 
 ```bash
 # .env
@@ -123,6 +142,20 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 **`smoke` / `longctx` 说“返回内容为空”**：模型把 max_tokens 用在了思考段。脚本默认已用
 `chat_template_kwargs.enable_thinking=false` 关掉思考，并在正文为空时自动放大预算重试一次；
 仍为空就调大 `SMOKE_MAX_TOKENS` / `LONGCTX_MAX_TOKENS`。
+
+**空闲卸载后第一次请求 503 / 一直起不来（Qwen4 也一样）**：先跑 `pixi run reload-check`，它会把
+现场一次收齐。按输出分三种：
+
+| 现象 | 含义 | 处理 |
+|---|---|---|
+| `gpu=eperm(...)` / `gpu=missing(...)` | 容器丢了 GPU 设备访问（SIL-1041），引擎第二次启动拿不到显卡 | `pixi run gpu-snapshot` 留档，再 `pixi run gpu-recover`（= `docker compose restart strata`） |
+| `models=empty` 且 API 正常 | 引擎已经死了、模型列表为空，下一次请求同样起不来 | 看 engine log 尾部最后一屏；`gpu=ok` 时多为引擎自身拒绝启动（下面一行） |
+| engine log 尾部有 `strata generate: ...` | 引擎自己说了不能启动的原因（缺 prepared 文件、内存/显存不够、参数不认识……） | 按那一行处理；`exit code 1` 不属于 Strata 的 transient 重试，单个请求直接 503 |
+
+`exit code 1` 不会被 Strata 自动重试（`transient_start_failure()` 排除 `rc == 1`），所以**一次失败就是一次
+503**，不会自己好；同样的 `exit code 1` 如果连续出现 3 次（10 分钟窗口），Strata 会暂停再启动引擎并
+在响应里说明，等窗口过去或重启容器。`/data/state/health.log` 会留下每次探测的 `api/gpu/loaded/models`，
+对照失败时间点就能看出是设备失权还是引擎自身退出。
 
 **切了模型但服务还是旧的**：`.env` 改了没重建容器。`pixi run recreate`；`restart` 不重读配置。
 
@@ -227,7 +260,12 @@ pixi run gpu-snapshot        # 写到 output/gpu-snapshot-<时间>.txt
 健康检查语义：`scripts/healthcheck.py` 用 `/health` 可达 + **三个** GPU 设备节点均可打开判定
 （`nvidiactl` / `nvidia0` / `nvidia-uvm`，靠 `STRATA_GPU_DEVICE` 或 `--gpu-device` 覆盖，
 逗号分隔）；`loaded=false`（空闲卸载）是 **healthy**，任一节点打不开才是 **unhealthy**。
-镜像自带的那条用 `/v1/models` 是否非空，会把正常卸载误判成 unhealthy。
+输出一行 `api=... gpu=... loaded=... models=...`，并追加到 `/data/state/health.log`
+（保留最近 5000 行；Docker 自己的 `.State.Health.Log` 只有 5 条、约 2.5 分钟，事后查不到）。
+`models=` 是 `/v1/models` 的形态：`listed` / `unloaded`（列着但没加载，下次请求会自动加载）/
+`empty`（**API 活着但模型列表为空**：Strata 只在已卸载或 `idle_unload_s>0` 时列出模型，
+空列表说明引擎已经起不来）/ `unknown`（没有 key，问不到）。镜像自带的那条健康检查用
+`/v1/models` 是否非空，会把正常卸载误判成 unhealthy。
 
 **整机卡住 / 内存被吃满**：Strata 要往内存里装几十 GB，首次加载 1–3 分钟机器很卡属正常；
 长期不够就换小档（Flash-Next 用 `Q2_0` / `coder`，Qwen4-35B-A3B 用 `UD-IQ4_XS` / `UD-IQ3_XXS`）或在 `.env` 设

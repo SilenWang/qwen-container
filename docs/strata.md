@@ -21,6 +21,8 @@
 | `STRATA_RAM_KEEP_GIB` | `0` | 给系统留出的空闲内存（GiB）；跑大档位或机器还要干别的时设 6–8 |
 | `STRATA_IDLE_UNLOAD_S` | `1800` | 空闲释放：多少秒没有新请求就卸载模型（0 = 关闭）；由 `idle-unload` 辅助容器执行 |
 | `STRATA_IDLE_POLL_S` | `60` | 空闲检查间隔（秒）；阈值误差不超过这个值 |
+| `STRATA_UNLOAD_WAIT_S` | `45` | `POST /unload?wait=N`：服务端先等正在跑的请求收尾，最多 N 秒 |
+| `STRATA_UNLOAD_TIMEOUT_S` | `90` | 卸载控制请求的客户端超时；必须大于 `STRATA_UNLOAD_WAIT_S`，也要覆盖 Strata 结束引擎的最坏 45s |
 | `STRATA_SET` | 空 | 高级引擎参数，空格分隔 `KEY=VALUE`（等价于 `strata launch --set`） |
 | `STRATA_SOURCE` | 空 | 模型下载源：空 = HuggingFace，`modelscope` = 魔搭（国内）。**只作用于 Flash-Next（`qwen` 家族）** |
 | `HF_ENDPOINT` | 空 | HuggingFace 镜像站，如 `https://hf-mirror.com`。**只作用于 Flash-Next（`qwen` 家族）** |
@@ -149,4 +151,6 @@ Inkling 2 Mini 用 `FAMILY=inkling-2-mini MODEL=SQ-10 PRESET=inkling-2-mini`（1
 - **换 `.env` 后要 `pixi run recreate`**；`pixi run restart` 不会重新读配置。
 - **镜像升级**：`pixi run pull && pixi run recreate`，模型和 preset 保留在数据目录。
 - **空闲释放**：默认 30 分钟没有新请求就卸载模型（`STRATA_IDLE_UNLOAD_S`，0 = 关闭），
-  由 `idle-unload` 辅助容器调用 `POST /unload`；下一次请求会自动加载。日志看 `pixi run idle-logs`。
+  由 `idle-unload` 辅助容器调用 `POST /unload?wait=45`；下一次请求会自动加载。
+  日志看 `pixi run idle-logs`。卸载 → 下一次请求 → 重新加载这条链路用 `pixi run reload-check` 验，
+  它只发一次请求、失败时打印 503 响应体 / engine log / GPU 设备状态，不重试。
