@@ -123,10 +123,19 @@ def dump_evidence(key: str) -> None:
     print("\n[持久化的 health 探测日志（/data/state/health.log 尾部）]")
     print(_run(["docker", "compose", "exec", "-T", "strata", "sh", "-lc",
                 "tail -n 20 /data/state/health.log 2>/dev/null || echo '（没有 health.log）'"]))
-    print("\n[最新 engine log 尾部]")
+    print("\n[服务端日志：卸载 / 重载 / 重试标记]")
+    print(_run(["docker", "compose", "exec", "-T", "strata", "sh", "-lc",
+                "f=$(ls -t /data/state/strata/runtime/*.server.log 2>/dev/null | head -1); "
+                "if [ -n \"$f\" ]; then echo \"== $f\"; "
+                "grep -nE 'model unloaded|loading the model again|the engine is running again|"
+                "the engine did not start|did not report READY|exited before it was ready|"
+                "engine process ended|model not found' \"$f\" | tail -20; "
+                "else echo '（没有 server.log：不是 compose 起的？）'; fi"]))
+    print("\n[最新 engine log：启动时间戳 + 尾部]")
     print(_run(["docker", "compose", "exec", "-T", "strata", "sh", "-lc",
                 "f=$(ls -t /data/state/strata/launch/*.engine.log 2>/dev/null | head -1); "
-                "if [ -n \"$f\" ]; then echo \"== $f\"; tail -n 40 \"$f\"; else echo '（没有 engine log）'; fi"]))
+                "if [ -n \"$f\" ]; then echo \"== $f\"; grep -n 'engine started' \"$f\" | tail -5; "
+                "echo '-- 尾部 --'; tail -n 60 \"$f\"; else echo '（没有 engine log）'; fi"]))
     print("\n[容器内 GPU 设备可访问性]")
     print(_run(["docker", "compose", "exec", "-T", "strata",
                 "/opt/strata/terminal/python/bin/python3", "/opt/qwen/healthcheck.py"]))

@@ -150,12 +150,31 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 |---|---|---|
 | `gpu=eperm(...)` / `gpu=missing(...)` | 容器丢了 GPU 设备访问（SIL-1041），引擎第二次启动拿不到显卡 | `pixi run gpu-snapshot` 留档，再 `pixi run gpu-recover`（= `docker compose restart strata`） |
 | `models=empty` 且 API 正常 | 引擎已经死了、模型列表为空，下一次请求同样起不来 | 看 engine log 尾部最后一屏；`gpu=ok` 时多为引擎自身拒绝启动（下面一行） |
-| engine log 尾部有 `strata generate: ...` | 引擎自己说了不能启动的原因（缺 prepared 文件、内存/显存不够、参数不认识……） | 按那一行处理；`exit code 1` 不属于 Strata 的 transient 重试，单个请求直接 503 |
+| engine log 尾部有 `strata generate: ...` | 引擎自己说了不能启动的原因（缺 prepared 文件、内存/显存不够、参数不认识……） | 按那一行处理 |
 
-`exit code 1` 不会被 Strata 自动重试（`transient_start_failure()` 排除 `rc == 1`），所以**一次失败就是一次
-503**，不会自己好；同样的 `exit code 1` 如果连续出现 3 次（10 分钟窗口），Strata 会暂停再启动引擎并
-在响应里说明，等窗口过去或重启容器。`/data/state/health.log` 会留下每次探测的 `api/gpu/loaded/models`，
-对照失败时间点就能看出是设备失权还是引擎自身退出。
+**重载会重试，别把 3 段引擎日志当成 3 次请求。** `exit code 1` 只是**单次启动**不重试：
+`transient_start_failure()`（间隔 2 / 4 / 8 秒，最多 `STRATA_START_RETRIES`=3 次）排除 `rc == 1`
+（rc=1 表示引擎在 stdout 说过原因）。但重载走的是 `Service.ensure_loaded()` →
+`Engine.restart(tries=3)`（`serve/server.py:1376`，v0.2.27），它对任何 `RuntimeError`
+（`EngineDied` 是它的子类）**每 15 秒再起一次，最多 3 次**：engine log 里会看到 3 条间隔约 15 秒的
+`engine started` 和 `[strata] the engine did not start (try N of 3); again in 15 s`，同一个请求最终才拿到
+503（总共多花约 30 秒）。间隔 2/4/8 秒的重复启动则是单次启动内部的 transient 重试。所以排障时
+「一次请求 → 3 段引擎日志」是同一次故障；`exit code 1` 之后也不会再触发 transient 重试。
+
+**先分清是服务端还是调用方（只读，不需要卸载）**：卸载后的第一个请求只要到达 Strata，就一定会先写
+`[strata] loading the model again (it was unloaded) ...`，再写一条**带时间戳**的
+`[strata] <时间> engine started: ...`（这行在 spawn 之前写，启动失败也有）。所以按 engine log 的时间点判：
+
+- 故障时刻有这两行 → 请求到了 Strata，是引擎起不来：看尾部原因（`strata generate: ...`）或 `gpu=`；
+- 故障时刻前后**一条 `engine started` 都没有** → 请求没到 Strata（地址/端口、代理，或 401 鉴权被拒——
+  鉴权在加载前，不会触发启动）。这种情况服务端不可能留下证据，要查调用方那一次的状态码 / URL / 时间。
+
+量级参考（同一台部署实测）：首次启动（同一个引擎、同一套参数）从 `Starting the engine...` 到
+`The model is loaded and answering.` 用了 **30.0 秒**；而推理请求实测有 **123.5 秒**仍正常返回。
+所以「调用方等不及冷加载」这个解释，要先用调用方自己的超时配置否定掉再采信。
+
+`/data/state/health.log` 会留下每次探测的 `api/gpu/loaded/models`，对照失败时间点就能看出是设备失权
+还是引擎自身退出。
 
 **切了模型但服务还是旧的**：`.env` 改了没重建容器。`pixi run recreate`；`restart` 不重读配置。
 
@@ -173,12 +192,13 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 而 `/dev/null` 等标准设备正常；此时 API 还活着、模型 `loaded=false`，重新加载时引擎以
 `exit code 1` 退出。
 
-**这次没有服务端重试，单个请求直接 503**：`exit code 1` 明确不属于 Strata 的
-`transient_start_failure()`（该函数排除 `rc == 1`，因为 rc=1 表示引擎在 stdout 说过原因），
-所以响应体就是 `the engine process ended: exit code 1`，不会出现 `try N of 4` 这类行。
-只有命中 transient 分支（引擎 stdout 无输出、`rc != 1`、非崩溃）才按 2 / 4 / 8 秒重试，
-最多 `STRATA_START_RETRIES`（默认 3）次。07:46–07:47 每隔约 15 秒出现的 `engine started`
-是**重复的客户端请求**各自触发的一次启动，不是服务端重试。
+**重载会重试 3 次，再 503**：`exit code 1` 不触发单次启动内部的 transient 重试
+（`transient_start_failure()` 排除 `rc == 1`），但重载走 `Engine.restart(tries=3)`，对任何
+`RuntimeError`（含 `EngineDied`）每 `RESTART_RETRY_S=15` 秒再起一次、最多 3 次，最终响应体是
+`the engine process ended: exit code 1`。07:46–07:47 那串约 15 秒间隔的 `engine started` 正好对上
+`RESTART_RETRY_S=15`，按 v0.2.27 的代码更可能是**同一个请求的重载重试**（旧文档写成「重复的客户端请求」，
+与实现不符，已改正）。间隔 2 / 4 / 8 秒的才是 transient 分支（引擎 stdout 无输出、`rc != 1`、非崩溃），
+最多 `STRATA_START_RETRIES`（默认 3）次，且它是每次启动内部的循环，首次启动和重载都一样。
 
 `docker restart`（不是 `recreate`）可恢复；设备失权不会自愈。
 

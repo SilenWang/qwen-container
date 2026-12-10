@@ -4,7 +4,9 @@
 覆盖：
 - 正常往返（卸载 → 下一次请求重新加载）→ exit 0，并打印冷加载耗时；
 - 卸载后第一次请求 503 → exit 1，响应体原样出现在输出里（不重试、不吞掉现场）；
-- 卸载请求带 ?wait=，且客户端超时大于 wait。
+- 卸载请求带 ?wait=，且客户端超时大于 wait；
+- 与宿主 docker 解耦：`STRATA_NO_DOCKER_KEY=1` 时 `client.api_key()` 不再回退
+  `docker compose exec`，所以在**有 docker、qwen-strata 正在跑**的机器上也不会读到真实 key。
 
     pixi run test
 """
@@ -15,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -108,6 +111,8 @@ class ReloadCheckTest(unittest.TestCase):
         merged = os.environ.copy()
         merged.update({
             "STRATA_API_KEY": "test-key",
+            # 这台机器可能真的有 docker 和跑着的 qwen-strata：单测不能靠 docker 回退拿 key
+            "STRATA_NO_DOCKER_KEY": "1",
             "RELOAD_UNLOAD_WAIT_S": "5",
             "RELOAD_UNLOAD_TIMEOUT_S": "10",
             "RELOAD_MODEL_WAIT_S": "5",
@@ -155,6 +160,47 @@ class ReloadCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(State.load_calls, 1)
         self.assertEqual(State.unload_calls, ["/unload?wait=5"])
+
+
+class KeyFallbackTest(unittest.TestCase):
+    """`client.api_key()` 的 docker 回退必须能显式关掉，否则测试结果取决于宿主上有没有跑着服务。"""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix="fake-docker-")
+        self.marker = os.path.join(self.tmp, "called")
+        shim = os.path.join(self.tmp, "docker")
+        with open(shim, "w", encoding="utf-8") as fh:
+            fh.write(f'#!/bin/sh\necho "called" >> "{self.marker}"\n'
+                     'echo "shim-key-0123456789abcdef"\n')
+        os.chmod(shim, 0o755)
+        self.env = {
+            "PATH": self.tmp + os.pathsep + os.environ.get("PATH", ""),
+            "STRATA_API_KEY": "",
+        }
+
+    def tearDown(self) -> None:
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _key(self, **extra: str) -> str:
+        env = {**os.environ, **self.env, **extra}
+        out = subprocess.run(
+            [sys.executable, "-c", "import client;print(client.api_key())"],
+            cwd=HERE, env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.strip()
+
+    def test_docker_fallback_is_used_by_default(self) -> None:
+        self.assertEqual(self._key(), "shim-key-0123456789abcdef")
+        self.assertTrue(os.path.exists(self.marker))
+
+    def test_the_fallback_can_be_switched_off(self) -> None:
+        self.assertEqual(self._key(STRATA_NO_DOCKER_KEY="1"), "")
+        self.assertFalse(os.path.exists(self.marker), "开关关掉后不能再调用 docker")
+
+    def test_false_is_not_a_switch_off(self) -> None:
+        self.assertEqual(self._key(STRATA_NO_DOCKER_KEY="0"), "shim-key-0123456789abcdef")
 
 
 if __name__ == "__main__":
