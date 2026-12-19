@@ -60,7 +60,7 @@ pixi run longctx -- --depths 4096,16384,32768
 | 想跑 | 命令 | 结果 |
 |---|---|---|
 | Qwen3.8-Flash-Next（默认） | `pixi run model-flash` | `FAMILY=qwen` / `MODEL=IQ2_XS` / `PRESET=flash-next` |
-| Qwen4-35B-A3B | `pixi run model-35b` | `FAMILY=qwen4-35b-a3b` / `MODEL=UD-Q4_K_XL` / `PRESET=qwen4-35b-a3b`（**需 0.2.26+ 镜像**，当前 `0.2.27-cuda13`，见 [models.md](models.md)） |
+| Qwen4-35B-A3B | `pixi run model-35b` | `FAMILY=qwen4-35b-a3b` / `MODEL=UD-Q4_K_XL` / `PRESET=qwen4-35b-a3b`（**需 0.2.26+ 镜像**，当前 `0.2.34-cuda13`；0.2.34 里 Qwen4 走主引擎 0.1.84，见 [models.md](models.md)） |
 | Inkling 2 Mini | `pixi run model-inkling` | `FAMILY=inkling-2-mini` / `MODEL=SQ-10` / `PRESET=inkling-2-mini` |
 
 所有模型共用一个数据目录：权重、预处理包、各自的 preset 都保留，切回来不用重新下载。
@@ -128,7 +128,7 @@ STRATA_IDLE_POLL_S=60       # 检查间隔；阈值误差不超过这个值
 
 **报 “The engine in this image does not match this computer's graphics card” 或启动即退出**：镜像档位与驱动不匹配 ——
 cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12` 镜像
-（`STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.27-cuda12`）。
+（`STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.34-cuda12`）。
 
 **一直 `starting`**：首次启动在下载模型，看 `pixi run logs` 的进度；下载可断点续传，中断后重新
 `pixi run up` 会接着下。
@@ -146,7 +146,7 @@ cuda13 要驱动 580+；驱动 575–579 或 GTX 10 / P100 / V100 换成 `cuda12
 **带图片的请求 400：`this server was started without the vision encoder (run setup again and choose 'vision')`**：
 这句是**镜像里的 Strata 服务端**说的（`serve/server.py` 的 `Service.prepare`：请求里带图片，而这次启动
 `self.vision is None`——没有加载图片读取器）。**不是模型不支持**：Qwen4 的 Unsloth GGUF 档（`UD-Q4_K_XL` 等）
-在 0.2.27 有图片读取器（`mmproj-BF16.gguf` 0.90 GB + `strata-vision`，跑 CPU），只是本仓库默认
+在 0.2.34 有图片读取器（`mmproj-BF16.gguf` 0.90 GB + `strata-vision`，跑 CPU），只是本仓库默认
 `STRATA_VISION=off`，启动时没有加载它，所以客户端一发图片就 400。
 
 打开：
@@ -160,19 +160,20 @@ curl -s http://127.0.0.1:8080/health    # 要看到 "images": true
 ```
 
 影响：重建会中断服务约 20 秒；权重 / trunk view / pack 不重下，只多 0.90 GB（`mmproj-BF16.gguf`，
-sha256 `db3ccef7…a70e`）；读取器在 **CPU**（0.2.27 里 Qwen4 GGUF 的 `vision` 配置固定 `gpu: false`，`gpu`
-不会把它搬到显卡），约 1 s/张、不占显存；`/v1/models` 的 `architecture.input_modalities` 会从
+sha256 `db3ccef7…a70e`）；读取器在 **CPU**（0.2.34 的主引擎路由里，Qwen4 GGUF 的 run config
+`vision` 段没有 `gpu`，用的是 CPU 版 `strata-vision`；选 `gpu` 不会把它搬到显卡），约 1 s/张、不占显存；`/v1/models` 的 `architecture.input_modalities` 会从
 `["text"]` 变成 `["text","image"]`。
 
 开完仍是 `images: false` / 还是 400：看服务端日志有没有下面两句，它们说明**这个引擎包没有图片读取器**，
 不是配置问题：
 
 - `the picture reader program (strata-vision) is not in the engine package yet: pictures are off for now`
-  （setup 阶段；可核对 `ls $STRATA_COMPONENTS_DIR/shapes/q4_lite/engine/<版本>/strata-vision`）
+  （setup 阶段；可核对 `ls $STRATA_COMPONENTS_DIR/engine/<版本>/strata-vision`——0.2.34 里主引擎包与
+  `components/shapes/q4_lite/engine/<版本>/` 各有一个）
 - `Qwen4-35B-A3B: this engine does not read images yet (no images=1 in its --info --kv line)`（启动阶段）
 
 逐档：Unsloth GGUF（`UD-Q4_K_XL` / `UD-IQ4_XS` / `UD-IQ3_XXS`）有读取器；`.strata` 三档
-（`Compact` / `Balanced` / `Ultra`）在 0.2.27 里还没有（`qwen4_family.STRATA_BUILD_FLAG_READY["vision"] = False`），
+（`Compact` / `Balanced` / `Ultra`）在 0.2.34 里还没有（`qwen4_family.STRATA_BUILD_FLAG_READY["vision"] = False`，`qwen4_family.py:1339`），
 换到它们并不会得到图片。**不要为了绕过 400 去改服务端校验**——400 是"这次启动没加载读取器"的正确答复。
 
 **空闲卸载后第一次请求 503 / 一直起不来（Qwen4 也一样）**：先跑 `pixi run reload-check`，它会把
@@ -187,7 +188,7 @@ sha256 `db3ccef7…a70e`）；读取器在 **CPU**（0.2.27 里 Qwen4 GGUF 的 `
 **重载会重试，别把 3 段引擎日志当成 3 次请求。** `exit code 1` 只是**单次启动**不重试：
 `transient_start_failure()`（间隔 2 / 4 / 8 秒，最多 `STRATA_START_RETRIES`=3 次）排除 `rc == 1`
 （rc=1 表示引擎在 stdout 说过原因）。但重载走的是 `Service.ensure_loaded()` →
-`Engine.restart(tries=3)`（`serve/server.py:1376`，v0.2.27），它对任何 `RuntimeError`
+`Engine.restart(tries=3)`（`serve/server.py:1411`，v0.2.34），它对任何 `RuntimeError`
 （`EngineDied` 是它的子类）**每 15 秒再起一次，最多 3 次**：engine log 里会看到 3 条间隔约 15 秒的
 `engine started` 和 `[strata] the engine did not start (try N of 3); again in 15 s`，同一个请求最终才拿到
 503（总共多花约 30 秒）。间隔 2/4/8 秒的重复启动则是单次启动内部的 transient 重试。所以排障时
@@ -210,13 +211,13 @@ sha256 `db3ccef7…a70e`）；读取器在 **CPU**（0.2.27 里 Qwen4 GGUF 的 `
 
 **切了模型但服务还是旧的**：`.env` 改了没重建容器。`pixi run recreate`；`restart` 不重读配置。
 
-**镜像升到 0.2.21 后第一次切到 Inkling 2 Mini**：0.2.21 起镜像自带 `strata-inkling`（0.2.27 里是 0.1.73），
+**镜像升到 0.2.21 后第一次切到 Inkling 2 Mini**：0.2.21 起镜像自带 `strata-inkling`（0.2.34 里是 0.1.83），
 不需要另装，也不需要首启升级（组件目录只读不影响）；切换只会下载模型包。老镜像（0.2.11）不认这个 family，`FAMILY` 写 `inkling-2-mini` 会报模型不存在 ——
 先 `pixi run pull` 再 `pixi run recreate`。
 
 **Inkling 在 12 GiB 卡上 32K 就 CUDA OOM**：引擎要 ≥ 0.1.66 才会把装不下的冷专家放到内存/SSD。
 0.2.19 镜像自带的是 0.1.65，它会把 3072 个专家全塞进显存（日志里 `experts 8.60 GB` 一个不少），
-12 GiB 必然爆。用 0.2.21 及以上镜像（0.2.21 内置 0.1.67，0.2.27 为 0.1.73）即可，日志会显示
+12 GiB 必然爆。用 0.2.21 及以上镜像（0.2.21 内置 0.1.67，0.2.34 为 0.1.83）即可，日志会显示
 `Engine for Inkling-2-Mini` 为对应版本（≥ 0.1.66）且专家数少于全量；不需要手动 `strata update`。
 
 **空闲卸载后第一次请求 503，容器内 `nvidia-smi` 报 `Failed to initialize NVML: Unknown Error`**（SIL-1041）：
@@ -228,7 +229,7 @@ sha256 `db3ccef7…a70e`）；读取器在 **CPU**（0.2.27 里 Qwen4 GGUF 的 `
 （`transient_start_failure()` 排除 `rc == 1`），但重载走 `Engine.restart(tries=3)`，对任何
 `RuntimeError`（含 `EngineDied`）每 `RESTART_RETRY_S=15` 秒再起一次、最多 3 次，最终响应体是
 `the engine process ended: exit code 1`。07:46–07:47 那串约 15 秒间隔的 `engine started` 正好对上
-`RESTART_RETRY_S=15`，按 v0.2.27 的代码更可能是**同一个请求的重载重试**（旧文档写成「重复的客户端请求」，
+`RESTART_RETRY_S=15`，按 v0.2.34 的代码更可能是**同一个请求的重载重试**（旧文档写成「重复的客户端请求」，
 与实现不符，已改正）。间隔 2 / 4 / 8 秒的才是 transient 分支（引擎 stdout 无输出、`rc != 1`、非崩溃），
 最多 `STRATA_START_RETRIES`（默认 3）次，且它是每次启动内部的循环，首次启动和重载都一样。
 

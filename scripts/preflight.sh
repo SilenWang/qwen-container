@@ -20,7 +20,7 @@ bad()  { printf '  \033[31m✗\033[0m %s\n' "$*"; fails=$((fails + 1)); }
 # ver_ge A B：A >= B 时返回 0（按版本号比较，如 580.65.06 vs 580）
 ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
 
-STRATA_IMAGE="${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.27-cuda13}"
+STRATA_IMAGE="${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.34-cuda13}"
 STRATA_PORT="${STRATA_PORT:-8080}"
 STRATA_BIND_ADDR="${STRATA_BIND_ADDR:-127.0.0.1}"
 STRATA_FAMILY="${STRATA_FAMILY:-qwen}"
@@ -196,7 +196,7 @@ case "$(printf '%s' "${STRATA_VISION:-off}" | tr 'A-Z' 'a-z')" in
   off|no|false|0)
     warn "图片关闭（STRATA_VISION=off）：带图片的请求会被服务端 400 拒绝（this server was started without the vision encoder）；要开：.env 设 STRATA_VISION=on 后 pixi run recreate，多下约 0.9 GB，读取器跑 CPU、不占显存" ;;
   *)
-    ok "图片已开（VISION=${STRATA_VISION}）：Qwen4 只有 Unsloth GGUF 档有读取器（.strata 三档在 0.2.27 不支持）" ;;
+    ok "图片已开（VISION=${STRATA_VISION}）：Qwen4 只有 Unsloth GGUF 档有读取器（.strata 三档在 0.2.34 仍不支持）" ;;
 esac
 
 # 数据目录里已经下好哪些模型：有就是「启动即用、不再下载」
