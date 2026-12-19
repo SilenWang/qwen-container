@@ -160,9 +160,10 @@ curl -s http://127.0.0.1:8080/health    # 要看到 "images": true
 ```
 
 影响：重建会中断服务约 20 秒；权重 / trunk view / pack 不重下，只多 0.90 GB（`mmproj-BF16.gguf`，
-sha256 `db3ccef7…a70e`）；读取器在 **CPU**（0.2.34 的主引擎路由里，Qwen4 GGUF 的 run config
-`vision` 段没有 `gpu`，用的是 CPU 版 `strata-vision`；选 `gpu` 不会把它搬到显卡），约 1 s/张、不占显存；`/v1/models` 的 `architecture.input_modalities` 会从
-`["text"]` 变成 `["text","image"]`。
+sha256 `db3ccef7…a70e`）；**24 GB 以下默认用 CPU 读取器**（`vision_reader.default_mode` /
+`GPU_MIN_VRAM_GB = 23.5`：低于 24 GB 的卡走 CPU 版 `strata-vision`，把显存留给专家；12G 卡因此约 1 s/张、
+不占显存）。显式 `STRATA_VISION=gpu` 才会用卡上的读取器——NVIDIA 单卡上它在第一张图时启动、空闲 120 s 归还
+显存。`/v1/models` 的 `architecture.input_modalities` 会从 `["text"]` 变成 `["text","image"]`。
 
 开完仍是 `images: false` / 还是 400：看服务端日志有没有下面两句，它们说明**这个引擎包没有图片读取器**，
 不是配置问题：
@@ -173,8 +174,11 @@ sha256 `db3ccef7…a70e`）；读取器在 **CPU**（0.2.34 的主引擎路由�
 - `Qwen4-35B-A3B: this engine does not read images yet (no images=1 in its --info --kv line)`（启动阶段）
 
 逐档：Unsloth GGUF（`UD-Q4_K_XL` / `UD-IQ4_XS` / `UD-IQ3_XXS`）有读取器；`.strata` 三档
-（`Compact` / `Balanced` / `Ultra`）在 0.2.34 里还没有（`qwen4_family.STRATA_BUILD_FLAG_READY["vision"] = False`，`qwen4_family.py:1339`），
-换到它们并不会得到图片。**不要为了绕过 400 去改服务端校验**——400 是"这次启动没加载读取器"的正确答复。
+（`Compact` / `Balanced` / `Ultra`）从 0.2.32（NVIDIA）/ 0.2.33（AMD）起改走主引擎，**同样能读图片**——
+`qwen4_family.MAIN_ROUTE_PICTURES` 对 `cuda` / `hip` / `sycl` 都是 True，`vision_ready()` 按主引擎路由判定。
+`STRATA_BUILD_FLAG_READY["vision"] = False`（`qwen4_family.py:1339`）只描述**旧的独立 `strata-q4-lite` 主机**
+（见其上方的注释），而 0.2.34 已没有任何后端跑那台主机（`has_q4lite()` 恒 False）。**不要为了绕过 400 去改
+服务端校验**——400 是"这次启动没加载读取器"的正确答复。
 
 **空闲卸载后第一次请求 503 / 一直起不来（Qwen4 也一样）**：先跑 `pixi run reload-check`，它会把
 现场一次收齐。按输出分三种：

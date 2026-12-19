@@ -196,7 +196,7 @@ case "$(printf '%s' "${STRATA_VISION:-off}" | tr 'A-Z' 'a-z')" in
   off|no|false|0)
     warn "图片关闭（STRATA_VISION=off）：带图片的请求会被服务端 400 拒绝（this server was started without the vision encoder）；要开：.env 设 STRATA_VISION=on 后 pixi run recreate，多下约 0.9 GB，读取器跑 CPU、不占显存" ;;
   *)
-    ok "图片已开（VISION=${STRATA_VISION}）：Qwen4 只有 Unsloth GGUF 档有读取器（.strata 三档在 0.2.34 仍不支持）" ;;
+    ok "图片已开（VISION=${STRATA_VISION}）：Qwen4 的 GGUF 档与 .strata 三档在 0.2.34 都走主引擎、都能读图（24 GB 以下默认 CPU 读取器）" ;;
 esac
 
 # 数据目录里已经下好哪些模型：有就是「启动即用、不再下载」

@@ -51,7 +51,7 @@ if [ ! -f .env ]; then
   cp .env.example .env
 fi
 
-# Qwen4-35B-A3B 要 Strata 0.2.26 起的引擎（0.2.26–0.2.31 是 strata-q4-lite 0.1.74，0.2.32 起改走主引擎）。
+# Qwen4-35B-A3B 要 Strata 0.2.26 起的引擎（0.2.26 起是 strata-q4-lite 0.1.74，0.2.30 起装不下可选主引擎，0.2.32 起改走主引擎）。
 # 镜像不够新就先拒绝：
 # 只写好 .env 再 force-recreate，会把正在跑的服务换成一个起不了这个家族的容器。
 if [ "$FAMILY" = "qwen4-35b-a3b" ]; then

@@ -74,22 +74,25 @@
 | `Balanced` | 22.64 GB + PLE 表 11.52 GB | Strata `.strata` 档，24G 卡 |
 | `Ultra` | 28.08 GB + PLE 表 11.52 GB | Strata `.strata` 档，32G 以上 |
 
-这个家族在 Strata 里有专项引擎：**0.2.26–0.2.31 是独立程序 `strata-q4-lite`**（起始版本 **0.1.74**），
+这个家族在 Strata 里有专项引擎：**0.2.26 起是独立程序 `strata-q4-lite`**（起始版本 **0.1.74**；0.2.30 起装不下卡时可改走主引擎），
 **0.2.32 起 NVIDIA（以及 Intel Arc / Mac）改走主引擎 `strata`**，0.2.34 起镜像里已不再提供那个独立程序
 （引擎几何仍是 `q4_lite`，镜像里在 `components/shapes/q4_lite/`，可执行文件也叫 `strata`）。`.strata` 三档
 和 Unsloth GGUF 都跑在主引擎上（0.2.34 里是 **0.1.84**）。`MODEL` 直接写档位名，
 `STRATA_FAMILY` 必须写成 `qwen4-35b-a3b`。长上下文靠 int8 KV（10 个 full-attention 层的 K/V，
 30 个 GDN 层只保留固定状态），另有 PLE n-gram 表、MTP 草稿层和可选的视觉塔（`mmproj`，约 0.9 GB）。
 
-- 想看图片：`.env` 设 `STRATA_VISION=on`，多下 0.90 GB（`mmproj-BF16.gguf`），读取器 `strata-vision` 跑 **CPU**
-  （12G 卡不占显存，约 1 s/张）。默认 `off` 时客户端发图片会被服务端 400 拒绝
-  （`this server was started without the vision encoder`）；`.strata` 三档在 0.2.34 仍不支持图片。
+- 想看图片：`.env` 设 `STRATA_VISION=on`，多下 0.90 GB（`mmproj-BF16.gguf`）；12G 卡默认用 **CPU** 读取器
+  （`vision_reader.default_mode`：24 GB 以下走 CPU，把显存留给专家，约 1 s/张）。默认 `off` 时客户端发图片会被
+  服务端 400 拒绝（`this server was started without the vision encoder`）。`.strata` 三档从 0.2.32 起随主引擎走，
+  **同样能读图片**；0.2.27 时代那条「`.strata` 不支持图片」说的是当时独立的 `strata-q4-lite` 主机。
 
 ### 镜像要求：0.2.26+
 
 `strata-q4-lite` 0.1.74 第一次随 Strata **0.2.26** 发布（`0.2.25` / `0.2.26` 没推镜像，ghcr 上从 0.2.27
-起能直接拉）；0.2.32 起 NVIDIA 改走主引擎，**0.2.34 起镜像里不再有 `strata-q4-lite` 程序**。本仓库钉的
-`0.2.34-cuda13` 自带主引擎 **0.1.84**。`0.2.24` 及更早的镜像跑不了这个家族，切过去会起不来。
+起能直接拉）。路线分三步：**0.2.26 起**用 `strata-q4-lite` 引擎（0.1.74）；**0.2.30 起**档位装不下卡时 NVIDIA
+可改走主引擎（`STRATA_QWEN4_ON_MAIN=1` / `0` 强制任一路）；**0.2.32 起** NVIDIA 全面改走主引擎，**0.2.34 起
+镜像里不再有 `strata-q4-lite` 程序**。本仓库钉的 `0.2.34-cuda13` 自带主引擎 **0.1.84**。`0.2.24` 及更早的
+镜像跑不了这个家族，切过去会起不来。
 
 ```bash
 grep '^STRATA_IMAGE=' .env     # 应为 ghcr.io/niko1221/strata:0.2.34-cuda13
