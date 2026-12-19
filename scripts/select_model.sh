@@ -2,7 +2,7 @@
 # 切换模型：改写 .env 里的 FAMILY / MODEL / PRESET，再重建容器。
 #
 #   pixi run model-flash     # Qwen3.8-Flash-Next（默认）
-#   pixi run model-35b       # Qwen4-35B-A3B（Unsloth GGUF，需 Strata 0.2.26+ 镜像，当前 0.2.27）
+#   pixi run model-35b       # Qwen4-35B-A3B（Unsloth GGUF，需 Strata 0.2.26+ 镜像，当前 0.2.34）
 #   pixi run model-inkling   # Inkling 2 Mini（12G 卡 100% 显存）
 #
 # 所有模型共用一个 Strata 服务和一个数据目录；切换只是换容器启动参数，
@@ -30,7 +30,7 @@ case "${1:-}" in
     PRESET=qwen4-35b-a3b
     CTX_HINT=128k
     LABEL="Qwen4-35B-A3B（qwen4-35b-a3b / UD-Q4_K_XL）"
-    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；上下文默认 128k（KV 只在 10 个 full-attention 层，约 2–3 GB 内存），内存紧张再改 32k/64k；需 Strata 0.2.26+ 镜像（0.2.27 已带 strata-q4-lite）"
+    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；上下文默认 128k（KV 只在 10 个 full-attention 层，约 2–3 GB 内存），内存紧张再改 32k/64k；需 Strata 0.2.26+ 镜像（0.2.34 里 Qwen4 走主引擎 0.1.84）"
     ;;
   inkling)
     FAMILY=inkling-2-mini
@@ -51,24 +51,25 @@ if [ ! -f .env ]; then
   cp .env.example .env
 fi
 
-# Qwen4-35B-A3B 要 Strata 0.2.26 起的 strata-q4-lite 引擎（0.1.74）。镜像不够新就先拒绝：
+# Qwen4-35B-A3B 要 Strata 0.2.26 起的引擎（0.2.26 起是 strata-q4-lite 0.1.74，0.2.30 起装不下可选主引擎，0.2.32 起改走主引擎）。
+# 镜像不够新就先拒绝：
 # 只写好 .env 再 force-recreate，会把正在跑的服务换成一个起不了这个家族的容器。
 if [ "$FAMILY" = "qwen4-35b-a3b" ]; then
   image="$(grep '^STRATA_IMAGE=' .env 2>/dev/null | tail -1 | cut -d= -f2- || true)"
-  image="${image:-ghcr.io/niko1221/strata:0.2.27-cuda13}"
+  image="${image:-ghcr.io/niko1221/strata:0.2.34-cuda13}"
   tag="${image##*:}"
   minor="$(printf '%s' "$tag" | sed -n 's/^0\.2\.\([0-9][0-9]*\).*/\1/p')"
   if [ -z "$minor" ]; then
     # latest-cuda13 / 不带 tag：解析不出版本就按拒绝处理，别赌它指向的就是够新的版本
-    echo "拒绝切换：无法从 STRATA_IMAGE=$image 读出 0.2.x 版本号，Qwen4-35B-A3B 需要 Strata 0.2.26+（strata-q4-lite 引擎 0.1.74）。" >&2
-    echo "latest-cuda13 和不带 tag 的写法脚本不替你判断；请显式写 ...:0.2.27-cuda13（或更高）再执行本命令。" >&2
+    echo "拒绝切换：无法从 STRATA_IMAGE=$image 读出 0.2.x 版本号，Qwen4-35B-A3B 需要 Strata 0.2.26+ 镜像。" >&2
+    echo "latest-cuda13 和不带 tag 的写法脚本不替你判断；请显式写 ...:0.2.34-cuda13（或更高）再执行本命令。" >&2
     echo ".env 未改动，正在跑的服务不受影响。" >&2
     exit 2
   fi
   if [ "$minor" -lt 26 ]; then
-    echo "拒绝切换：Qwen4-35B-A3B 需要 Strata 0.2.26+ 镜像（strata-q4-lite 引擎 0.1.74），当前 STRATA_IMAGE=$tag。" >&2
-    echo "0.2.24 及更早的镜像没有这个引擎，重建容器会让服务起不来；.env 未改动，正在跑的服务不受影响。" >&2
-    echo "先在 .env 里改成 STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.27-cuda13（见 docs/models.md），再执行本命令。" >&2
+    echo "拒绝切换：Qwen4-35B-A3B 需要 Strata 0.2.26+ 镜像，当前 STRATA_IMAGE=$tag。" >&2
+    echo "0.2.24 及更早的镜像跑不了这个家族，重建容器会让服务起不来；.env 未改动，正在跑的服务不受影响。" >&2
+    echo "先在 .env 里改成 STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.34-cuda13（见 docs/models.md），再执行本命令。" >&2
     exit 2
   fi
 fi

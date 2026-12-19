@@ -74,30 +74,38 @@
 | `Balanced` | 22.64 GB + PLE 表 11.52 GB | Strata `.strata` 档，24G 卡 |
 | `Ultra` | 28.08 GB + PLE 表 11.52 GB | Strata `.strata` 档，32G 以上 |
 
-这个家族有自己的引擎组件 **`strata-q4-lite`**（架构 `qwen4exp_q4_lite`，起始版本 **0.1.74**，随
-Strata **0.2.26** 发布）：`.strata` 三档和 Unsloth GGUF 都走它。`MODEL` 直接写档位名，
+这个家族在 Strata 里有专项引擎：**0.2.26 起是独立程序 `strata-q4-lite`**（起始版本 **0.1.74**；0.2.30 起装不下卡时可改走主引擎），
+**0.2.32 起 NVIDIA（以及 Intel Arc / Mac）改走主引擎 `strata`**，0.2.34 起镜像里已不再提供那个独立程序
+（引擎几何仍是 `q4_lite`，镜像里在 `components/shapes/q4_lite/`，可执行文件也叫 `strata`）。`.strata` 三档
+和 Unsloth GGUF 都跑在主引擎上（0.2.34 里是 **0.1.84**）。`MODEL` 直接写档位名，
 `STRATA_FAMILY` 必须写成 `qwen4-35b-a3b`。长上下文靠 int8 KV（10 个 full-attention 层的 K/V，
 30 个 GDN 层只保留固定状态），另有 PLE n-gram 表、MTP 草稿层和可选的视觉塔（`mmproj`，约 0.9 GB）。
 
-- 想看图片：`.env` 设 `STRATA_VISION=on`，多下 0.90 GB（`mmproj-BF16.gguf`），读取器 `strata-vision` 跑 **CPU**
-  （12G 卡不占显存，约 1 s/张）。默认 `off` 时客户端发图片会被服务端 400 拒绝
-  （`this server was started without the vision encoder`）；`.strata` 三档在 0.2.27 不支持图片。
+- 想看图片：`.env` 设 `STRATA_VISION=on`，多下 0.90 GB（`mmproj-BF16.gguf`）；12G 卡默认用 **CPU** 读取器
+  （`vision_reader.default_mode`：24 GB 以下走 CPU，把显存留给专家，约 1 s/张）。默认 `off` 时客户端发图片会被
+  服务端 400 拒绝（`this server was started without the vision encoder`）。`.strata` 三档从 0.2.32 起随主引擎走，
+  **同样能读图片**；0.2.27 时代那条「`.strata` 不支持图片」说的是当时独立的 `strata-q4-lite` 主机。
 
 ### 镜像要求：0.2.26+
 
-`strata-q4-lite` 0.1.74 第一次随 Strata **0.2.26** 发布；ghcr 上直接可拉的是 **0.2.27**
-（`0.2.25` / `0.2.26` 没有推镜像）。`0.2.24` 及更早的镜像里没有这个引擎，切过去会起不来。
+`strata-q4-lite` 0.1.74 第一次随 Strata **0.2.26** 发布（`0.2.25` / `0.2.26` 没推镜像，ghcr 上从 0.2.27
+起能直接拉）。路线分三步：**0.2.26 起**用 `strata-q4-lite` 引擎（0.1.74）；**0.2.30 起**档位装不下卡时 NVIDIA
+可改走主引擎（`STRATA_QWEN4_ON_MAIN=1` / `0` 强制任一路）；**0.2.32 起** NVIDIA 全面改走主引擎，**0.2.34 起
+镜像里不再有 `strata-q4-lite` 程序**。本仓库钉的 `0.2.34-cuda13` 自带主引擎 **0.1.84**。`0.2.24` 及更早的
+镜像跑不了这个家族，切过去会起不来。
 
 ```bash
-grep '^STRATA_IMAGE=' .env     # 应为 ghcr.io/niko1221/strata:0.2.27-cuda13
+grep '^STRATA_IMAGE=' .env     # 应为 ghcr.io/niko1221/strata:0.2.34-cuda13
 pixi run model-35b
 ```
 
-核对镜像里确实带了 q4-lite（**注意**：label `com.strata.engine` 报的是主引擎 `0.1.73`，不是 q4-lite，别拿它判断）：
+核对镜像里的引擎版本（`com.strata.engine` 报的就是主引擎包，0.2.34 为 `0.1.84-linux-x86_64-cuda-cuda13`）：
 
 ```bash
-docker run --rm --entrypoint sh ghcr.io/niko1221/strata:0.2.27-cuda13 \
-  -c 'ls $STRATA_COMPONENTS_DIR/shapes/*/engine'   # 期望看到 strata-q4-lite-0.1.74… 目录
+docker run --rm --entrypoint sh ghcr.io/niko1221/strata:0.2.34-cuda13 \
+  -c 'strata --version; ls $STRATA_COMPONENTS_DIR/engine'
+# strata 0.2.34 (build 0.1.84; python 3.12.15 at /opt/strata/terminal/python/bin/python3)
+# 0.1.84-linux-x86_64-cuda-cuda13
 ```
 
 `pixi run model-35b` 在镜像低于 0.2.26、或读不出版本号（`latest-cuda13` / 不带 tag）时会直接拒绝（exit 2）：
@@ -109,11 +117,11 @@ docker run --rm --entrypoint sh ghcr.io/niko1221/strata:0.2.27-cuda13 \
 
 ## Inkling 2 Mini（Thinking Machines Lab）
 
-Strata 0.2.21 起的镜像自带 `strata-inkling`（0.2.21 里是 **0.1.67**，0.2.27 里是 **0.1.73**；
+Strata 0.2.21 起的镜像自带 `strata-inkling`（0.2.21 里是 **0.1.67**，0.2.34 里是 **0.1.83**；
 用 `ls $STRATA_COMPONENTS_DIR/shapes/inkling2/engine` 核对，label `com.strata.engine` 报的是主引擎）。
 0.2.20 起这个引擎把 Inkling 纳入 GPU + 内存 + CPU + SSD 的**四级 MoE**：显存装不下的冷专家自动放到内存/SSD，
 32K 以上上下文还会自动把 KV 卸载到 host。0.2.19 镜像里只有 0.1.65，没有这层机制，12 GiB 卡跑 SQ-10 32K 会因
-3072 个专家全部进显存而 CUDA OOM，所以本仓库当时把默认镜像从 0.2.19 升到了 0.2.21（现为 0.2.27）。
+3072 个专家全部进显存而 CUDA OOM，所以本仓库当时把默认镜像从 0.2.19 升到了 0.2.21（现为 0.2.34）。
 26.4B 参数、每 token 激活 3.4B（中间层循环 3 次，
 按 48 次虚拟访问算 5.4B），支持 1M 上下文、文字 + 图片输入、OpenAI 兼容的 tool calling。
 
@@ -142,7 +150,7 @@ Strata 0.2.21 起的镜像自带 `strata-inkling`（0.2.21 里是 **0.1.67**，0
 - 想看图片：`.env` 设 `STRATA_VISION=on`，多下 0.64 GB，12G 卡上图片读取器跑 CPU
 
 > 显存内加载未在本仓库逐档实测（开发机 `nvidia-smi` 报 NVML 错误、没有可用 GPU）。
-> 上表的显存 / 内存数字来自官方模型卡与 Strata `inkling_fit` 规则（0.2.21 起；0.2.21 引擎 0.1.67，0.2.27 为 0.1.73），
+> 上表的显存 / 内存数字来自官方模型卡与 Strata `inkling_fit` 规则（0.2.21 起；0.2.21 引擎 0.1.67，0.2.34 为 0.1.83），
 > 下载体积与 `strata launch --plan` 的输出一致（镜像内已核对）。
 
 > Hy4-Flash（`strata-engine/Hy4-Flash-Strata`）需要 64 GiB 内存和约 130 GB 磁盘，暂未纳入本容器。
