@@ -32,6 +32,7 @@ pixi run logs          # 跟随日志
 pixi run ps            # 容器状态 / 健康检查
 pixi run key           # 打印 API key（要等容器 healthy 之后才有）
 pixi run smoke         # 冒烟：健康检查 + 模型列表 + 一次补全 + 吞吐
+pixi run slots         # 并发槽位自查：/slots 的 slot 数与每槽 n_ctx（4 路 × 128K = 4 个 131072）
 pixi run reload-check  # 空闲卸载 → 下一次请求 → 重新加载（只做一次，失败打印现场）
 pixi run longctx       # 长上下文召回实测（needle）
 pixi run idle-logs     # 空闲释放看门狗日志
@@ -69,6 +70,15 @@ Inkling 2 Mini 走魔搭（`resolve/master`）或 HuggingFace，下载源配置�
 12G 卡一次只加载一个模型，重建容器会先卸载旧模型、释放显存。
 
 只想换档位（例如 Flash-Next 的 `IQ2_XS` → `IQ3_S`）：改 `.env` 的 `STRATA_MODEL`，`pixi run recreate`。
+
+切到 Qwen4-35B-A3B 时脚本还会按 12G 卡写成 4 路 × 128K（`STRATA_CONTEXT=128k`、`STRATA_PARALLEL=4`、
+`STRATA_KV=q4_0`、`STRATA_KV_RESIDENT=16384`），切回 Flash / Inkling 时写回各自的 `int8` / 自动并发 ——
+Inkling 的引擎不收 `q4_0`。手调过的值（如 `STRATA_PARALLEL=1`）脚本不会顶掉，只会提示。详见
+[models.md](models.md) 的「12G 卡默认：4 路 × 128K」。
+
+改完并发 / 上下文后用 `pixi run slots` 验收：应看到 `STRATA_PARALLEL` 个 slot、每个 `n_ctx` 等于
+`STRATA_CONTEXT`（`--max-context` 是**每槽**的，不会被 `--parallel` 等分）。模型被空闲释放时
+`/slots` 是空数组（正常），先 `pixi run smoke` 发一次请求。
 
 ## 空闲释放
 

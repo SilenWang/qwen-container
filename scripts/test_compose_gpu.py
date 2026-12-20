@@ -85,6 +85,14 @@ class ComposeTextTest(unittest.TestCase):
         self.assertIn("STRATA_GPU_DEVICE:", block,
                       "strata 未透传 STRATA_GPU_DEVICE，healthcheck 的覆盖开关会静默失效")
 
+    def test_strata_passes_kv_resident_through(self) -> None:
+        # 4 路 × 128K 要靠 --kv-resident 把 KV 流到锁页内存；容器没有独立 env 通道，
+        # 只能拼进 STRATA_SET。漏了这项，12G 卡上的 4 个 slot 会把专家缓存挤掉。
+        block = self.blocks["strata"]
+        self.assertIn("STRATA_KV_RESIDENT:", block, "strata 未透传 STRATA_KV_RESIDENT")
+        self.assertIn("kv-resident=$STRATA_KV_RESIDENT", block,
+                      "STRATA_KV_RESIDENT 没有拼进 STRATA_SET")
+
 
 class ComposeRenderTest(unittest.TestCase):
     @classmethod
@@ -126,6 +134,33 @@ class ComposeRenderTest(unittest.TestCase):
         service = self.data["services"]["idle-unload"]
         self.assertFalse(service.get("gpus"))
         self.assertFalse(service.get("devices"))
+
+    def test_rendered_kv_resident_reaches_strata_set(self) -> None:
+        # 设了 STRATA_KV_RESIDENT=16384 之后，容器里必须真的拿到
+        # STRATA_SET="kv-resident=16384"（entrypoint 只认 STRATA_SET 这一条通道）。
+        env_file = tempfile.NamedTemporaryFile("w", delete=False, suffix=".env")
+        env_file.close()
+        try:
+            result = subprocess.run(
+                ["docker", "compose", "--env-file", env_file.name, "-f", COMPOSE,
+                 "config", "--format", "json"],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+                env={**os.environ, "STRATA_KV_RESIDENT": "16384", "STRATA_SET": ""},
+            )
+        finally:
+            os.unlink(env_file.name)
+        self.assertEqual(result.returncode, 0, f"docker compose config 渲染失败：{result.stderr.strip()[:400]}")
+        environment = json.loads(result.stdout)["services"]["strata"]["environment"]
+        self.assertEqual(environment.get("STRATA_KV_RESIDENT"), "16384")
+        self.assertEqual(environment.get("STRATA_SET", "").strip(), "kv-resident=16384")
+
+    def test_rendered_default_keeps_strata_set_empty(self) -> None:
+        # 默认（不设 STRATA_KV_RESIDENT）时 STRATA_SET 必须是空的，别给引擎塞个空参数
+        if self.data is None:
+            self.fail("缺少 docker CLI：无法校验 compose 渲染")
+        environment = self.data["services"]["strata"]["environment"]
+        self.assertEqual((environment.get("STRATA_KV_RESIDENT") or ""), "")
+        self.assertEqual((environment.get("STRATA_SET") or "").strip(), "")
 
 
 if __name__ == "__main__":

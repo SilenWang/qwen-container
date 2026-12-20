@@ -85,19 +85,28 @@ services:
       PRESET: ${STRATA_PRESET:-flash-next}
       # 上下文：32k / 64k / 128k / 256k，或直接写 token 数
       # 128k 是 Flash-Next 的实测值；Qwen4-35B-A3B 默认 128k（KV 只在 10 个 full-attention 层，约 2–3 GB 内存；模型本身可到 1M），内存紧张再改 32k
+      # 这是**每个 slot** 的上下文：4 路 × 128k 与 2 路 × 256k 的总 KV 预算相同（见 docs/models.md）
       # Inkling 2 Mini 默认 32k（可到 256k，最长 1M）
       CONTEXT: ${STRATA_CONTEXT:-128k}
       # 已经下好的 GGUF 分片目录（容器内路径，通常 /models）；留空 = 让 Strata 自己下载
       # 配合 volumes 里的 STRATA_MODEL_HOST_DIR 使用，见 docs/strata.md「复用已经下载好的模型」
       MODEL_PATH: ${STRATA_MODEL_PATH:-}
       # 会话 KV 格式：int8（默认）/ q4_0（省一半）/ k8v4 / fp16
+      # Qwen4-35B-A3B 的 4 路 × 128K 默认 q4_0（`pixi run model-35b` 写入）：每 token 5,760 B，
+      # 每槽锁页内存 128K × 5,760 B ≈ 0.70 GiB，4 槽共 2.81 GiB —— 和 2 槽 × 256K 的预算一样
       KV: ${STRATA_KV:-int8}
+      # KV 驻留（引擎 --kv-resident N）：每层留在显存的 cell 数，其余流式放在锁页内存。
+      # 留空 = 不传这个参数（引擎默认 0：整段 KV 占显存）。12G 卡开多路时要设，否则 slot 会把专家缓存挤掉。
+      # 这里只是拼进下面的 STRATA_SET（等价 `-e STRATA_SET="kv-resident=16384"`），不占独立引擎参数。
+      STRATA_KV_RESIDENT: ${STRATA_KV_RESIDENT:-}
       # 图片输入：off / on / gpu / cpu（on 会额外下载约 0.9 GB 的图片读取器）
       # off 时带图片的请求会被服务端 400 拒绝（started without the vision encoder），见 docs/operations.md
       VISION: ${STRATA_VISION:-off}
       # 首启是否做硬件校准：quick / thorough / skip（结果存进数据目录，只跑一次）
       TUNE: ${STRATA_TUNE:-skip}
       # 并发请求数：留空 = 按显卡自动；范围 1–8
+      # 引擎收到的是 `--parallel N`（单卡上等价 `--batch N`）：N 个 slot 各自占会话态。
+      # 收益是聚合吞吐上升 + 不用排队，代价是每路变慢（官方 12G 参考：单请求 -11~24%；见 docs/models.md 的本机实测）
       PARALLEL: ${STRATA_PARALLEL:-}
       # 访问用的 API key：16 字符以上；留空则首启自动生成，`pixi run key` 查看
       API_KEY: ${STRATA_API_KEY:-}
@@ -107,7 +116,8 @@ services:
       # 给系统留出的空闲内存（GiB）：0 = 尽量用满（默认）
       STRATA_RAM_KEEP_GIB: ${STRATA_RAM_KEEP_GIB:-0}
       # 高级引擎参数，空格分隔 KEY=VALUE，等价于 `strata launch --set`（一般留空）
-      STRATA_SET: ${STRATA_SET:-}
+      # STRATA_KV_RESIDENT 非空时会以 `kv-resident=N` 追加到这里，见上面那一项
+      STRATA_SET: ${STRATA_SET:-}${STRATA_KV_RESIDENT:+ kv-resident=$STRATA_KV_RESIDENT}
       # 模型下载源：空 = HuggingFace（默认）；modelscope = 魔搭（国内，路径一致）
       # 只作用于 Flash-Next（`qwen` 家族）；Qwen4-35B-A3B 走 Unsloth 仓库，Inkling 用下面的 STRATA_INKLING_SOURCE 单独指定
       STRATA_SOURCE: ${STRATA_SOURCE:-}
