@@ -39,10 +39,10 @@ case "${1:-}" in
     PRESET=qwen4-35b-a3b
     CTX_HINT=128k
     KV_HINT=q4_0           # 5,760 B/token：128K 每槽约 0.70 GiB 锁页内存
-    PARALLEL_HINT=4        # 4 个 slot：总分 KV 预算与 2 路 × 256K 相同，买到的是不用排队
+    PARALLEL_HINT=4        # 4 个 slot：总分 KV 预算与 2 路 × 256K 相同；总吞吐↑、每路↓、不用排队
     KV_RESIDENT_HINT=16384 # 留 16K cell 在显存，其余流式，别把 expert cache 挤掉
     LABEL="Qwen4-35B-A3B（qwen4-35b-a3b / UD-Q4_K_XL）"
-    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；默认 4 路 × 128K（q4_0 KV + kv-resident 16384，聚合吞吐与 2 路 × 256K 相当，单请求慢 11–24%，换来不排队），需要单路最快就把 STRATA_PARALLEL 改成 1；需 Strata 0.2.26+ 镜像（0.2.34 里 Qwen4 走主引擎 0.1.84）"
+    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；默认 4 路 × 128K（q4_0 KV + kv-resident 16384：聚合吞吐上升、不用排队，代价是每路变慢；官方 12G 参考单请求 -11~24%），需要单路最快就把 STRATA_PARALLEL 改成 1；需 Strata 0.2.26+ 镜像（0.2.34 里 Qwen4 走主引擎 0.1.84）"
     ;;
   inkling)
     FAMILY=inkling-2-mini
