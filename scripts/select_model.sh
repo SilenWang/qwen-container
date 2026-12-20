@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# 切换模型：改写 .env 里的 FAMILY / MODEL / PRESET，再重建容器。
+# 切换模型：改写 .env 里的 FAMILY / MODEL / PRESET（以及该档位的上下文 / 并发 / KV），再重建容器。
 #
 #   pixi run model-flash     # Qwen3.8-Flash-Next（默认）
 #   pixi run model-35b       # Qwen4-35B-A3B（Unsloth GGUF，需 Strata 0.2.26+ 镜像，当前 0.2.34）
-#   pixi run model-inkling   # Inkling 2 Mini（12G 卡 100% 显存）
+#   pixi run model-inkling   # Inkling 2 Mini（12G 卡 SQ-10 32K）
 #
 # 所有模型共用一个 Strata 服务和一个数据目录；切换只是换容器启动参数，
 # 已下载的权重和各自的 preset 都留着，切回来不会重新下载。
+#
+# 并发 / KV 是模型相关的，跟着档位一起写：
+#   35b     4 路 × 128K，KV q4_0，KV 驻留 16384（总分 KV 预算与 2 路 × 256K 相同）
+#   flash   CONTEXT=128k，并发按显卡自动，KV int8
+#   inkling CONTEXT=32k，并发按显卡自动（12G 卡即 1），KV int8
+# 只在当前值还是模板默认值 / 别的档位写过的值时改写，手调过的值一律保留。
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,6 +27,9 @@ case "${1:-}" in
     MODEL=IQ2_XS
     PRESET=flash-next
     CTX_HINT=128k
+    KV_HINT=int8           # Flash-Next 的 KV 走默认 int8；q4_0 会掉长文精度，不跟着 35B 写
+    PARALLEL_HINT=         # 按显卡自动（12G 卡一般是 1 路）
+    KV_RESIDENT_HINT=      # 不传 --kv-resident，整段 KV 放显存
     LABEL="Qwen3.8-Flash-Next（qwen / IQ2_XS）"
     NOTE="下载约 68 GB，内存建议 64 GiB"
     ;;
@@ -29,14 +38,20 @@ case "${1:-}" in
     MODEL=UD-Q4_K_XL
     PRESET=qwen4-35b-a3b
     CTX_HINT=128k
+    KV_HINT=q4_0           # 5,760 B/token：128K 每槽约 0.70 GiB 锁页内存
+    PARALLEL_HINT=4        # 4 个 slot：总分 KV 预算与 2 路 × 256K 相同，买到的是不用排队
+    KV_RESIDENT_HINT=16384 # 留 16K cell 在显存，其余流式，别把 expert cache 挤掉
     LABEL="Qwen4-35B-A3B（qwen4-35b-a3b / UD-Q4_K_XL）"
-    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；上下文默认 128k（KV 只在 10 个 full-attention 层，约 2–3 GB 内存），内存紧张再改 32k/64k；需 Strata 0.2.26+ 镜像（0.2.34 里 Qwen4 走主引擎 0.1.84）"
+    NOTE="下载约 37 GB（另需约 27 GB 本地准备），内存 64 GiB 推荐；默认 4 路 × 128K（q4_0 KV + kv-resident 16384，聚合吞吐与 2 路 × 256K 相当，单请求慢 11–24%，换来不排队），需要单路最快就把 STRATA_PARALLEL 改成 1；需 Strata 0.2.26+ 镜像（0.2.34 里 Qwen4 走主引擎 0.1.84）"
     ;;
   inkling)
     FAMILY=inkling-2-mini
     MODEL=SQ-10
     PRESET=inkling-2-mini
     CTX_HINT=32k
+    KV_HINT=int8           # Inkling 引擎只收 fp16 / fp8 / k8v8 / k8v4，q4_0 会被拒
+    PARALLEL_HINT=         # 按显卡自动（12G 卡即 1 路）
+    KV_RESIDENT_HINT=      # Inkling 有自己的 KV 卸载
     LABEL="Inkling 2 Mini（inkling-2-mini / SQ-10）"
     NOTE="下载约 10.5 GB，12G 卡 32K 可用（冷专家自动放内存/SSD），内存 16 GiB 起；魔搭 / HuggingFace 均可"
     ;;
@@ -110,9 +125,35 @@ else
   fi
 fi
 
+# 并发 / KV / KV 驻留：同样是「只在还是默认值时改写」。空值也算模板默认值
+# （STRATA_PARALLEL 留空 = 按显卡自动），别的档位写过的那几个值也算默认；
+# 其余（用户手调的 1 / 2 / 8、int8、开关过的 kv-resident）一律保留。
+get_env() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
+template_value() { grep -E "^$1=" .env.example 2>/dev/null | tail -1 | cut -d= -f2- || true; }
+set_if_default() {
+  local key="$1" want="$2" hints="${3:-}" cur tpl
+  cur="$(get_env "$key")"
+  tpl="$(template_value "$key")"
+  if [ -n "$cur" ] && [ "$cur" != "$tpl" ]; then
+    case " $hints " in
+      *" $cur "*) ;;
+      *) echo "注意：$key=$cur 是你自己设的，保留不动" ; return 0 ;;
+    esac
+  fi
+  if [ "$cur" = "$want" ]; then return 0; fi
+  set_env "$key" "$want"
+  echo "按 $MODEL 写入 $key=${want:-（留空）}"
+}
+
+# hints 列出别的档位会写进去的值，用来判断「这个值是不是上一个档位留下的」
+set_if_default STRATA_KV          "$KV_HINT"          "int8 q4_0"
+set_if_default STRATA_PARALLEL    "$PARALLEL_HINT"    "1 4"
+set_if_default STRATA_KV_RESIDENT "$KV_RESIDENT_HINT" "16384"
+
 echo "切到 $LABEL"
 echo "  STRATA_FAMILY=$FAMILY  STRATA_MODEL=$MODEL  STRATA_PRESET=$PRESET"
 echo "  $NOTE"
+echo "  上下文 / 并发：$(get_env STRATA_CONTEXT) / $(get_env STRATA_PARALLEL) 路   KV=$(get_env STRATA_KV)   KV 驻留=$(get_env STRATA_KV_RESIDENT)"
 
 if ! docker info >/dev/null 2>&1; then
   echo

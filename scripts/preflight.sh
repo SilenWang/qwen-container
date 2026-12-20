@@ -181,7 +181,8 @@ echo "== 配置与端口 =="
 [ -f .env ] && ok ".env 存在" || warn ".env 不存在，将使用 docker-compose.yml 里的默认值（建议 cp .env.example .env）"
 echo "    镜像     = $STRATA_IMAGE"
 echo "    模型     = family=$STRATA_FAMILY model=$STRATA_MODEL preset=$STRATA_PRESET"
-echo "    上下文   = $STRATA_CONTEXT   KV = ${STRATA_KV:-int8}"
+echo "    上下文   = $STRATA_CONTEXT（每槽）  KV = ${STRATA_KV:-int8}  KV 驻留 = ${STRATA_KV_RESIDENT:-不传（整段 KV 进显存）}"
+echo "    并发     = ${STRATA_PARALLEL:-按显卡自动}$([ -n "${STRATA_PARALLEL}" ] && printf ' 路（引擎 --batch %s）' "$STRATA_PARALLEL")"
 case "$(printf '%s' "${STRATA_VISION:-off}" | tr 'A-Z' 'a-z')" in
   off|no|false|0) echo "    图片     = off（客户端发图片会被服务端 400 拒绝）" ;;
   *)              echo "    图片     = ${STRATA_VISION}（读取器跑 CPU，约 1 s/张，多下约 0.9 GB）" ;;
