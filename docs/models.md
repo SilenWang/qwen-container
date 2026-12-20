@@ -61,7 +61,8 @@
 | 权重来源 | Unsloth `unsloth/Qwen4-35B-A3B-GGUF`（默认 `UD-Q4_K_XL`，两个分片 + `mmproj-BF16.gguf`）；Strata 自己的 `.strata` 三档来自 `strata-engine/Qwen4-35B-A3B-Strata` |
 | 启动参数 | `STRATA_FAMILY=qwen4-35b-a3b` + `STRATA_MODEL=UD-Q4_K_XL` |
 | 分档 | Unsloth GGUF：`UD-Q4_K_XL`（默认）/ `UD-IQ4_XS` / `UD-IQ3_XXS`；Strata `.strata`：`Compact` / `Balanced` / `Ultra` |
-| 上下文 | 默认 128K；Unsloth GGUF 最长 1M，`.strata` 三档最长 512K（0.2.26）；12G 卡 + 64 GiB 内存可直接用 128K |
+| 上下文 | 每槽默认 128K（4 路 × 128K，见下面「12G 卡默认：4 路 × 128K」）；Unsloth GGUF 最长 1M，`.strata` 三档最长 512K（0.2.26）；12G 卡 + 64 GiB 内存可直接用 128K |
+| 并发 | `STRATA_PARALLEL=4`（`--parallel 4`，单卡上即引擎的 `--batch 4`）；单路最快就改成空 / 1 |
 | 显存 / 内存 | `UD-Q4_K_XL` 主干整份约 22 GiB 显存；12G 卡装不下的专家落内存/SSD，内存推荐 64 GiB |
 | 磁盘 | 下载约 37 GB（两分片 24.7 + 11.5 GB，加 `mmproj` 0.9 GB）+ 首次安装的 trunk view / pack / 草稿层约 27 GB |
 
@@ -73,6 +74,54 @@
 | `Compact` | 11.49 GB + PLE 表 11.52 GB | Strata `.strata` 档，12–16G 卡 |
 | `Balanced` | 22.64 GB + PLE 表 11.52 GB | Strata `.strata` 档，24G 卡 |
 | `Ultra` | 28.08 GB + PLE 表 11.52 GB | Strata `.strata` 档，32G 以上 |
+
+### 12G 卡默认：4 路 × 128K
+
+`pixi run model-35b` 写的默认值就是 12G 单卡能给的「4 路 + 128K 上下文」组合：
+
+```dotenv
+STRATA_CONTEXT=128k      # 每槽 131072（引擎 --max-context 131072，不被 --parallel 等分）
+STRATA_PARALLEL=4        # 引擎 --parallel 4，单卡上即 --batch 4
+STRATA_KV=q4_0           # 5,760 B/token
+STRATA_KV_RESIDENT=16384 # 引擎 --kv-resident 16384：每槽 16K cell 的 KV 留显存，其余流式
+```
+
+**账本**（q4_0 = 5,760 B/token）：
+
+| 项目 | 2 路 × 256K（旧默认） | 4 路 × 128K（现在） |
+|---|---:|---:|
+| 每槽锁页内存（KV 流式） | 262144 × 5,760 B ≈ 1.41 GiB | 131072 × 5,760 B ≈ **0.70 GiB** |
+| 4/2 槽合计 | 2.81 GiB | 2.81 GiB（**不变**） |
+| slot 会话 VRAM | 约 0.54 GiB × 2 | 略小 × 4（多两个 slot 的固定开销） |
+
+也就是把原来给 2 路 256K 的 KV 预算平摊给 4 路 128K，显存只多两个 slot 的小额固定开销。
+
+**本机实测**（RTX 3060 12G，`UD-Q4_K_XL`，镜像 `0.2.34-cuda13` / 引擎 0.1.84，34 tok prompt、
+每路 128 output tokens、关思考、temperature 0）：
+
+| 并发 | 墙钟 | 聚合吞吐 | 每路 |
+|---|---:|---:|---|
+| 1 路 | 2.52 s | 50.7 tok/s | 50.7 tok/s |
+| 2 路 | 2.70 s | 94.8 tok/s | 47.4 / 48.2 tok/s |
+| **4 路** | **3.69 s** | **138.6 tok/s** | **34.7–35.7 tok/s（同一波，无排队）** |
+
+同一张卡、同一档位，旧的 2 路 × 256K 在 4 路时是「两波串行、聚合 85.8 tok/s、后两路掉到 21.5」；
+现在 4 路真的同时在跑。加载后显存 11.5–11.8 / 12 GiB，批量窗口统计 avg 3.90 rows / 140.4 rows/s，
+routed entries 命中 VRAM 91.9% / PCIe 1.7% / CPU 6.4%，expert cache 命中率 93–97%。
+
+**代价与预期**：官方 12G 实测 N=4 聚合 122 tok/s（1K prompt）/ 66（8K prompt）、每路 42 tok/s，
+并明确写「12G 卡上并发让单请求慢 11–24%」——slot 的显存本来能装专家。所以：
+
+- 4 路买的是**不用排队**（TTFT 从「等一轮」降到 1 s 级），聚合吞吐与单路/2 路同量级；
+- 冷长 prompt 仍会排队：128K 首读约 1.5–2 分钟（prefill 约 1200 tok/s），一次只读一个；
+- 想单路最快就 `STRATA_PARALLEL=` 留空 / 写 1，并把 `STRATA_KV` 换回 `int8`。
+
+**验证**（模型被空闲释放后 `/slots` 是空数组，先发一次请求再查）：
+
+```bash
+pixi run smoke     # 或任意一次请求，把模型加载起来
+pixi run slots     # 应见 4 个 slot，每槽 n_ctx=131072
+```
 
 这个家族在 Strata 里有专项引擎：**0.2.26 起是独立程序 `strata-q4-lite`**（起始版本 **0.1.74**；0.2.30 起装不下卡时可改走主引擎），
 **0.2.32 起 NVIDIA（以及 Intel Arc / Mac）改走主引擎 `strata`**，0.2.34 起镜像里已不再提供那个独立程序

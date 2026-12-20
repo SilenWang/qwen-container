@@ -9,7 +9,7 @@ OpenAI / Anthropic 兼容的本地模型服务。引擎是 [Strata](https://gith
 | 模型 | 启动参数 | 上下文 | 权重 | 内存 | 特点 |
 |---|---|---|---|---|---|
 | Qwen3.8-Flash-Next（默认） | `FAMILY=qwen` `MODEL=IQ2_XS` | 128K（可到 256K） | 66–84 GB，首启自动下载 | `IQ2_XS` 约 46 GiB，建议 64 GiB | 更大更强，MoE 512 专家/层 |
-| Qwen4-35B-A3B | `FAMILY=qwen4-35b-a3b` `MODEL=UD-Q4_K_XL` | 128K（12G 卡 + 64 GiB 内存；模型可到 1M） | 下载约 37 GB（另需约 27 GB 本地准备），首启自动下载 | 64 GiB 推荐（12G 卡专家落内存/SSD） | 更小更快，40 层 / 256 专家 top-8，每 token 激活约 3B；需 Strata 0.2.26+ 镜像（当前 `0.2.34-cuda13`） |
+| Qwen4-35B-A3B | `FAMILY=qwen4-35b-a3b` `MODEL=UD-Q4_K_XL` | **4 路 × 128K**（12G 卡 + 64 GiB 内存；模型可到 1M） | 下载约 37 GB（另需约 27 GB 本地准备），首启自动下载 | 64 GiB 推荐（12G 卡专家落内存/SSD） | 更小更快，40 层 / 256 专家 top-8，每 token 激活约 3B；默认 4 路并行（q4_0 KV + kv-resident 16384，见 [docs/models.md](docs/models.md)）；需 Strata 0.2.26+ 镜像（当前 `0.2.34-cuda13`） |
 | Inkling 2 Mini | `FAMILY=inkling-2-mini` `MODEL=SQ-10` | 32K（可到 256K，最长 1M） | 10.5 GB，首启自动下载 | 16 GiB 起 | 26.4B / 3.4B 激活，12G 卡 32K 可用（冷专家自动放内存/SSD） |
 
 地址统一是 `http://127.0.0.1:8080/v1`，**必须带 API key**（首启自动生成，`pixi run key` 查看）。
@@ -23,6 +23,7 @@ pixi run up               # 启动（首次下载模型，进度看 pixi run log
 pixi run ps               # 等到 STATUS 显示 healthy（首次下载 68 GB，可能要几小时）
 pixi run key              # 没在 .env 里设 key 时，打印自动生成的 key（下载期间还没有 key）
 pixi run smoke            # 健康检查 + 模型列表 + 一次补全
+pixi run slots            # 并发槽位自查（Qwen4 默认 4 个 slot、每槽 n_ctx=131072）
 ```
 
 首次下载超过 1 小时的话，给需要等服务的命令放大超时：`STRATA_READY_TIMEOUT=21600 pixi run smoke`。
@@ -44,11 +45,12 @@ compose 已给 `strata` 显式声明三个 NVIDIA 设备（legacy hook +
 
 ```bash
 pixi run model-inkling    # 切到 Inkling 2 Mini（12G 卡推荐：SQ-10，32K 可用）
-pixi run model-35b        # 切到 Qwen4-35B-A3B（0.2.34 起走主引擎 0.1.84）
+pixi run model-35b        # 切到 Qwen4-35B-A3B（0.2.34 起走主引擎 0.1.84；顺带写 4 路 × 128K / q4_0 / kv-resident 16384）
 pixi run model-flash      # 切回 Qwen3.8-Flash-Next（默认）
 ```
 
-也可以手改 `.env` 里的 `STRATA_FAMILY` / `STRATA_MODEL` / `STRATA_PRESET`，再 `pixi run recreate`。
+也可以手改 `.env` 里的 `STRATA_FAMILY` / `STRATA_MODEL` / `STRATA_PRESET`（并发 / 上下文 / KV 见
+[docs/strata.md](docs/strata.md) 的参数表），再 `pixi run recreate`。
 12G 卡一次只加载一个模型，切换就是卸载旧模型、加载新模型；所有模型共用一个数据目录，
 已下载的权重和各自的 preset（`flash-next` / `qwen4-35b-a3b` / `inkling-2-mini`）都保留，
 切回来不会重新下载。

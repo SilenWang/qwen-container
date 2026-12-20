@@ -13,11 +13,12 @@
 | `STRATA_MODEL` | `IQ2_XS` | 档位名；Flash-Next 用 `Q2_0` / `IQ2_XS` / `IQ3_XXS` / `IQ3_S`，Qwen4-35B-A3B 的 Unsloth GGUF 用 `UD-Q4_K_XL` / `UD-IQ4_XS` / `UD-IQ3_XXS`、`.strata` 用 `Compact` / `Balanced` / `Ultra`，Inkling 用 `SQ-10` / `SQ-15` / `SQ-20`；留空由 Strata 按显卡自选 |
 | `STRATA_PRESET` | `flash-next` | Strata 在数据目录里保存运行参数的槽位名；每个模型各用一个，切换不会互相覆盖 |
 | `STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.34-cuda13` | cuda13 要驱动 580+；GTX 10 / P100 / V100 或驱动 575–579 用 `cuda12`。0.2.21 起镜像自带 `strata-inkling`（0.2.34 里是 0.1.83；四级 MoE：显存不足时冷专家自动放内存/SSD）。**Qwen4-35B-A3B 要 0.2.26+**：0.2.26 起用 `strata-q4-lite`（0.1.74），0.2.30 起装不下时可选主引擎，0.2.32 起 NVIDIA 全面改走主引擎（0.2.34 里是 0.1.84，镜像内已无该程序），见 [models.md](models.md) |
-| `STRATA_CONTEXT` | `128k` | 32k / 64k / 128k / 256k，或直接写 token 数；Qwen4-35B-A3B 默认 128k（模型可到 1M；内存紧张改 64k / 32k，脚本会保留你设的值），Inkling 常用 32k（可到 256k） |
-| `STRATA_KV` | `int8` | 会话 KV 格式；`q4_0` 省一半内存 |
+| `STRATA_CONTEXT` | `128k` | 32k / 64k / 128k / 256k，或直接写 token 数；**这是每个 slot 的上下文**（`--max-context`，不被 `--parallel` 等分）。Qwen4-35B-A3B 默认 128k（模型可到 1M；内存紧张改 64k / 32k，脚本会保留你设的值），Inkling 常用 32k（可到 256k） |
+| `STRATA_KV` | `int8` | 会话 KV 格式；`q4_0` 省一半内存（每 token 5,760 B）。Qwen4 的 4 路默认 `q4_0`（`pixi run model-35b` 写入）；Inkling 引擎只收 fp16 / fp8 / k8v8 / k8v4，切过去会写回 `int8` |
+| `STRATA_KV_RESIDENT` | 空 | 引擎 `--kv-resident N`：每层留在显存的 KV cell 数，其余流式放锁页内存；空 = 不传（引擎默认 0，整段 KV 进显存）。compose 会把它拼进 `STRATA_SET`。Qwen4 的 4 路默认 `16384` |
 | `STRATA_VISION` | `off` | 图片输入；`on` 会多下约 0.9 GB 的读取器（12G 卡上跑 CPU） |
 | `STRATA_TUNE` | `skip` | `quick` 首启做一次硬件校准（5–20 分钟，只做一次） |
-| `STRATA_PARALLEL` | 空 | 并发数 1–8；空 = 按显卡自动 |
+| `STRATA_PARALLEL` | 空 | 并发数 1–8；空 = 按显卡自动（12/16G 单卡一般是 1）。引擎收到的是 `--parallel N`，单卡上等价 `--batch N`：N 个 slot 各有自己的会话态。Qwen4 的 4 路默认 `4`（`pixi run model-35b` 写入） |
 | `STRATA_RAM_KEEP_GIB` | `0` | 给系统留出的空闲内存（GiB）；跑大档位或机器还要干别的时设 6–8 |
 | `STRATA_IDLE_UNLOAD_S` | `1800` | 空闲释放：多少秒没有新请求就卸载模型（0 = 关闭）；由 `idle-unload` 辅助容器执行 |
 | `STRATA_IDLE_POLL_S` | `60` | 空闲检查间隔（秒）；阈值误差不超过这个值 |
@@ -32,6 +33,29 @@
 | `STRATA_MODEL_HOST_DIR` | `./models` | 已经有一份 GGUF 分片目录时，宿主机上的目录（挂到容器 `/models`） |
 | `STRATA_MODEL_PATH` | 空 | 容器内的分片目录（通常 `/models`）；留空 = 让 Strata 自己下载 |
 | `STRATA_BIND_ADDR` / `STRATA_PORT` | `127.0.0.1` / `8080` | 只绑本机；对外暴露时务必换成自己设的 key |
+
+## 并发与上下文怎么算
+
+`STRATA_PARALLEL` 和 `STRATA_CONTEXT` 在引擎里是两个独立参数：`--parallel N` 给 N 个 slot，
+`--max-context` 是**每个 slot** 的上下文 —— llama.cpp 那种「`-c` 被 `-np` 等分」在这里不成立：
+
+| 配置 | slot 数 | 每槽 `n_ctx` | 总 KV 预算 |
+|---|---:|---:|---|
+| `PARALLEL=`（自动）+ `CONTEXT=256k` | 1 | 262144 | 262144 cell |
+| `PARALLEL=2` + `CONTEXT=256k` | 2 | 262144 | 524288 cell |
+| `PARALLEL=4` + `CONTEXT=128k` | 4 | 131072 | 524288 cell（同上一行） |
+
+同样的 KV 预算下，多出来的 slot 只多占一点会话态；12G 卡上并发的真实代价是**单请求慢 11–24%**
+（slot 的显存本来可以装专家）和每窗口读更多 CPU 专家，聚合吞吐基本不涨。所以 4 路买的是
+「不用排队 / TTFT 低」，不是「更快」。`pixi run model-35b` 写的默认就是 4 路 × 128K，验证：
+
+```bash
+pixi run slots      # 应见 4 个 slot，每槽 n_ctx=131072
+```
+
+`--kv-resident N`（`STRATA_KV_RESIDENT`）把每槽的 KV 留在显存的只有 N 个 cell，其余流式放进
+锁页内存；不设时整段 KV 进显存，4 路 × 128K 会把专家缓存挤掉。模型被空闲释放后 `/slots`
+返回空数组（正常），先 `pixi run smoke` 发一次请求再查。
 
 ## 模型从哪下载
 
@@ -119,13 +143,16 @@ docker run -d --name qwen-strata --gpus all \
   --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120 \
   -v /mnt/raid/llm_models:/data \
   -e FAMILY=qwen4-35b-a3b -e MODEL=UD-Q4_K_XL -e PRESET=qwen4-35b-a3b \
-  -e CONTEXT=128k -e KV=int8 \
+  -e CONTEXT=128k -e KV=q4_0 -e PARALLEL=4 -e STRATA_SET="kv-resident=16384" \
   ghcr.io/niko1221/strata:0.2.34-cuda13
 ```
 
 > 这个例子用的是 Qwen4 档位，需要 0.2.26+ 镜像；本仓库钉的是 `0.2.34-cuda13`（0.2.26 起走
 > `strata-q4-lite` 0.1.74，0.2.30 起装不下可选主引擎，0.2.32 起 NVIDIA 全面改走主引擎 0.1.84）。
 > `0.2.24` 及更早的镜像跑不了 Qwen4（Flash-Next / Inkling 用哪个 tag 都能跑）。
+> 例子里的 `PARALLEL=4` + `CONTEXT=128k` + `KV=q4_0` + `STRATA_SET="kv-resident=16384"`
+> 就是 12G 卡上 4 路 × 128K 的默认组合（见 [models.md](models.md)）；只要单路最快就去掉
+> `PARALLEL` 和 `STRATA_SET`，并把 `KV` 换回 `int8`。
 
 Inkling 2 Mini 用 `FAMILY=inkling-2-mini MODEL=SQ-10 PRESET=inkling-2-mini`（12G 卡 32K 可用，冷专家自动落内存/SSD；需要 0.2.21+ 镜像，0.2.34 里该引擎是 0.1.83）。
 
